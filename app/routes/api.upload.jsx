@@ -196,13 +196,50 @@ export async function action({ request }) {
       );
     }
 
-    const fileUrl = extractCreatedFileUrl(createdFile);
+    let fileUrl = extractCreatedFileUrl(createdFile);
+    let finalFile = createdFile;
+
+    if (!fileUrl && createdFile.id) {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const pollRes = await admin.graphql(
+          `
+            #graphql
+            query GetFile($id: ID!) {
+              node(id: $id) {
+                ... on MediaImage {
+                  id
+                  alt
+                  fileStatus
+                  image { url }
+                }
+                ... on GenericFile {
+                  id
+                  alt
+                  fileStatus
+                  url
+                  preview { image { url } }
+                }
+              }
+            }
+          `,
+          { variables: { id: createdFile.id } }
+        );
+        const pollJson = await pollRes.json();
+        const polledFile = pollJson?.data?.node;
+        if (polledFile) {
+          finalFile = polledFile;
+          fileUrl = extractCreatedFileUrl(polledFile);
+          if (fileUrl) break;
+        }
+      }
+    }
 
     return json({
       ok: true,
-      id: createdFile.id || "",
-      alt: createdFile.alt || filename,
-      fileStatus: createdFile.fileStatus || "",
+      id: finalFile.id || "",
+      alt: finalFile.alt || filename,
+      fileStatus: finalFile.fileStatus || "",
       contentType: shopifyContentType,
       url: fileUrl,
     });

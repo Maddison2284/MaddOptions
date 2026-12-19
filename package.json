@@ -17,7 +17,8 @@
     "prisma": "prisma",
     "graphql-codegen": "graphql-codegen",
     "vite": "vite",
-    "typecheck": "react-router typegen && tsc --noEmit"
+    "typecheck": "react-router typegen && tsc --noEmit",
+    "test": "node tests/build.mjs && NODE_OPTIONS=--import=./tests/loader.mjs node --test tests/.build/shop-isolation.test.mjs"
   },
   "type": "module",
   "engines": {
