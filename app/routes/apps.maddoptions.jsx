@@ -1,5 +1,6 @@
 import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
+import { generateUploadToken } from "./apps.maddoptions.upload";
 
 function parseJson(value, fallback = {}) {
   try {
@@ -123,7 +124,7 @@ async function findOptionSet({ source, productId, optionSetId, optionSetHandle }
 
 export async function loader({ request }) {
   try {
-    await authenticate.public.appProxy(request);
+    const { admin } = await authenticate.public.appProxy(request);
 
     const url = new URL(request.url);
     const source = url.searchParams.get("source") || "auto_product_assignment";
@@ -142,18 +143,100 @@ export async function loader({ request }) {
       );
     }
 
-    const optionSet = await findOptionSet({
-      source,
-      productId,
-      optionSetId,
-      optionSetHandle,
-    });
+    const numericProductId = productId ? productId.replace(/\D/g, "") : "";
+
+    const [optionSet, themeSetting, allCharts, advancedSetting] = await Promise.all([
+      findOptionSet({ source, productId, optionSetId, optionSetHandle }),
+      prisma.appSetting.findUnique({ where: { key: "settings.theme" } }),
+      prisma.sizeChart.findMany({ orderBy: { createdAt: "desc" } }),
+      prisma.appSetting.findUnique({ where: { key: "settings.advancedSettings" } }),
+    ]);
+
+    const themeData = parseJson(themeSetting?.valueJson, {});
+
+    const shop = new URL(request.url).searchParams.get("shop") || "";
+    const uploadToken = shop ? generateUploadToken(shop) : "";
+
+    /* find best matching size chart for this product */
+    let sizeChart = null;
+    if (allCharts.length > 0) {
+      // 1. Direct product ID match (highest priority)
+      const specific = allCharts.find(c => {
+        const ids = parseJson(c.productIds, []);
+        return ids.some(p => {
+          const pid = typeof p === "string" ? p : (p?.id || "");
+          if (!pid || pid.includes("/Collection/")) return false;
+          return pid === productId || pid.replace(/\D/g, "") === numericProductId;
+        });
+      });
+
+      // 2. Collection-based match — only query if there are collection-assigned charts and no direct match
+      let collectionMatch = null;
+      if (!specific && productId && admin) {
+        const collectionCharts = allCharts.filter(c => {
+          const ids = parseJson(c.productIds, []);
+          return ids.some(p => (typeof p === "string" ? p : (p?.id || "")).includes("/Collection/"));
+        });
+        if (collectionCharts.length > 0) {
+          try {
+            const fullProductId = productId.startsWith("gid://") ? productId : `gid://shopify/Product/${numericProductId}`;
+            const res = await admin.graphql(`
+              #graphql
+              query ProductCollections($id: ID!) {
+                product(id: $id) {
+                  collections(first: 50) { edges { node { id } } }
+                }
+              }
+            `, { variables: { id: fullProductId } });
+            const pJson = await res.json();
+            const productCollectionIds = new Set(
+              (pJson?.data?.product?.collections?.edges || []).map(e => e.node.id)
+            );
+            collectionMatch = collectionCharts.find(c => {
+              const ids = parseJson(c.productIds, []);
+              return ids.some(p => {
+                const pid = typeof p === "string" ? p : (p?.id || "");
+                return pid.includes("/Collection/") && productCollectionIds.has(pid);
+              });
+            });
+          } catch { /* ignore — fall through to "all products" */ }
+        }
+      }
+
+      // 3. "All products" fallback
+      const allProd = allCharts.find(c => {
+        const ids = parseJson(c.productIds, []);
+        return ids.length === 0;
+      });
+
+      const match = specific || collectionMatch || allProd;
+      if (match) {
+        sizeChart = {
+          title: match.title,
+          units: match.units,
+          showBoth: match.showBoth,
+          columns: parseJson(match.columnsJson, []),
+          rows: parseJson(match.rowsJson, []),
+          note: match.note || "",
+        };
+      }
+    }
 
     return jsonResponse({
       ok: true,
       source,
       productId: productId || null,
       optionSet: normalizeOptionSet(optionSet),
+      sizeChart,
+      theme: {
+        accentColor:     themeData.accentColor     || "#008060",
+        accentTextColor: themeData.accentTextColor || "#ffffff",
+        cornerRadius:    themeData.cornerRadius    || "rounded",
+      },
+      upload: shop ? { shop, token: uploadToken, endpoint: "/apps/maddoptions/upload" } : null,
+      settings: {
+        conditionalLogic: parseJson(advancedSetting?.valueJson, {}).conditionalLogic !== false,
+      },
     });
   } catch (error) {
     const status = error instanceof Response ? error.status : 500;
