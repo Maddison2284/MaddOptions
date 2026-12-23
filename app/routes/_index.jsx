@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export async function loader({ request }) {
   const url = new URL(request.url);
@@ -212,6 +212,27 @@ function ScreenshotGallery() {
 }
 
 export default function LandingPage() {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // <ScrollRestoration /> resets scroll to the top on in-page hash navigations
+  // after the first one, so re-scroll to the target section after each hash change.
+  useEffect(() => {
+    const onHashChange = () => {
+      const hash = window.location.hash;
+      if (!hash || hash.length < 2) return;
+      window.setTimeout(() => {
+        if (window.location.hash !== hash) return;
+        let target = null;
+        try {
+          target = document.getElementById(decodeURIComponent(hash.slice(1)));
+        } catch {
+          target = document.getElementById(hash.slice(1));
+        }
+        if (target) target.scrollIntoView();
+      }, 60);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
   return (
     <div style={{ fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif", color: "#111827", overflowX: "hidden" }}>
 
@@ -252,13 +273,34 @@ export default function LandingPage() {
           .mo-nav-links { display: none !important; }
           .mo-hero-text h1 { font-size: 36px !important; }
         }
+        .mo-nav-toggle { display: none; }
+        .mo-mobile-menu { display: none; }
+        @media (max-width: 768px) {
+          .mo-nav { padding: 0 16px !important; }
+          .mo-nav-cta { padding: 9px 12px !important; font-size: 13px !important; white-space: nowrap; }
+          .mo-nav-toggle {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 40px; height: 40px; margin-left: 8px; padding: 0; flex-shrink: 0;
+            background: #fff; border: 1px solid #e5e7eb; border-radius: 8px;
+            color: #111827; cursor: pointer; -webkit-appearance: none; appearance: none;
+          }
+          .mo-nav-toggle:focus-visible { outline: 2px solid #008060; outline-offset: 2px; }
+          .mo-mobile-menu.mo-open {
+            display: flex; flex-direction: column;
+            position: absolute; left: 0; right: 0; top: 100%;
+            background: #fff; border-bottom: 1px solid #e5e7eb;
+            box-shadow: 0 12px 24px rgba(0,0,0,0.08); padding: 8px 16px 12px;
+          }
+          .mo-mobile-menu a { color: #374151; font-size: 16px; font-weight: 500; padding: 12px 4px; border-bottom: 1px solid #f3f4f6; }
+          .mo-mobile-menu a:last-child { border-bottom: none; }
+        }
         @media (max-width: 480px) {
           .mo-features-grid { grid-template-columns: 1fr !important; }
         }
       `}</style>
 
       {/* ── NAV ────────────────────────────────────── */}
-      <nav style={{ position: "sticky", top: 0, zIndex: 100, background: "rgba(255,255,255,0.95)", backdropFilter: "blur(12px)", borderBottom: "1px solid #e5e7eb", padding: "0 40px" }}>
+      <nav className="mo-nav" style={{ position: "sticky", top: 0, zIndex: 100, background: "rgba(255,255,255,0.95)", backdropFilter: "blur(12px)", borderBottom: "1px solid #e5e7eb", padding: "0 40px" }}>
         <div style={{ maxWidth: "1100px", margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", height: "68px" }}>
           <a href="/" style={{ display: "flex", alignItems: "center", gap: "10px", color: "#111827", fontWeight: 800, fontSize: "20px" }}>
             <div style={{ width: "34px", height: "34px", background: "#008060", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 900, fontSize: "16px" }}>M</div>
@@ -271,9 +313,32 @@ export default function LandingPage() {
             <a href="#pricing" style={{ color: "#4b5563", fontSize: "14px", fontWeight: 500 }}>Pricing</a>
             <a href="#faq" style={{ color: "#4b5563", fontSize: "14px", fontWeight: 500 }}>FAQ</a>
           </div>
-          <a href={INSTALL_URL} className="mo-btn-primary" style={{ padding: "10px 20px", fontSize: "14px" }}>
-            Add to Shopify — Free
-          </a>
+          <div style={{ display: "flex", alignItems: "center" }}>
+            <a href={INSTALL_URL} className="mo-btn-primary mo-nav-cta" style={{ padding: "10px 20px", fontSize: "14px" }}>
+              Add to Shopify — Free
+            </a>
+            <button
+              type="button"
+              className="mo-nav-toggle"
+              aria-label="Toggle navigation menu"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mo-mobile-menu"
+              onClick={() => setMobileMenuOpen((open) => !open)}
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                {mobileMenuOpen ? (
+                  <><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></>
+                ) : (
+                  <><line x1="4" y1="7" x2="20" y2="7" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="17" x2="20" y2="17" /></>
+                )}
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="mo-mobile-menu" className={`mo-mobile-menu${mobileMenuOpen ? " mo-open" : ""}`}>
+          {[["#preview", "Preview"], ["#features", "Features"], ["#how-it-works", "How it works"], ["#pricing", "Pricing"], ["#faq", "FAQ"]].map(([href, label]) => (
+            <a key={href} href={href} onClick={() => setMobileMenuOpen(false)}>{label}</a>
+          ))}
         </div>
       </nav>
 
@@ -561,7 +626,7 @@ export default function LandingPage() {
                 <div style={{ fontSize: "12px", fontWeight: 700, color: "#6b7280", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: "14px" }}>Product</div>
                 {["Features", "Pricing", "How it works", "Templates"].map(l => (
                   <div key={l} style={{ marginBottom: "10px" }}>
-                    <a href={`#${l.toLowerCase().replace(/ /g, "-")}`} style={{ fontSize: "13px", color: "#9ca3af" }}>{l}</a>
+                    <a href={l === "Templates" ? "#preview" : `#${l.toLowerCase().replace(/ /g, "-")}`} style={{ fontSize: "13px", color: "#9ca3af" }}>{l}</a>
                   </div>
                 ))}
               </div>

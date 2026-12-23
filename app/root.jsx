@@ -35,6 +35,7 @@ export function Layout({ children }) {
       >
         {children}
         <ScrollRestoration />
+        <Scripts />
       </body>
     </html>
   );

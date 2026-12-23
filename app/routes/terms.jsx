@@ -199,8 +199,8 @@ export default function TermsPage() {
               <br />
               <strong>support@maddoptions.com</strong>
               <br />
-              <a href="https://www.maddoptions.com" style={{ color: "#2c6ecb", textDecoration: "none" }}>
-                www.maddoptions.com
+              <a href="https://maddoptions.com" style={{ color: "#2c6ecb", textDecoration: "none" }}>
+                maddoptions.com
               </a>
             </p>
           ))}
