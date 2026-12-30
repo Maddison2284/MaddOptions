@@ -74,27 +74,6 @@ const STEPS = [
   },
 ];
 
-const TESTIMONIALS = [
-  {
-    quote: "We sell custom jewelry and used to manage options through product variants. MaddOptions replaced that entire workflow — customers love picking their engraving and metal type right on the page.",
-    name: "Sarah K.",
-    store: "Fine Jewelry Studio",
-    stars: 5,
-  },
-  {
-    quote: "The conditional logic alone is worth it. We have a hoodie builder where the print options only appear after the customer picks a style. Conversions went up noticeably.",
-    name: "James R.",
-    store: "Streetwear Brand",
-    stars: 5,
-  },
-  {
-    quote: "Size charts used to be a whole project to set up. Now I assign one chart to the whole apparel collection and it works everywhere. Setup took 10 minutes.",
-    name: "Priya M.",
-    store: "Sustainable Fashion Co.",
-    stars: 5,
-  },
-];
-
 const FAQS = [
   {
     q: "Does MaddOptions require theme editing?",
@@ -121,14 +100,6 @@ const FAQS = [
     a: "Yes. MaddOptions displays alongside your existing Shopify variants, not instead of them. Your variant logic stays intact.",
   },
 ];
-
-function Stars({ n }) {
-  return (
-    <div style={{ color: "#f59e0b", fontSize: "15px", marginBottom: "10px" }}>
-      {"★".repeat(n)}
-    </div>
-  );
-}
 
 const PREVIEW_TABS = [
   { label: "Dashboard", img: "/ss-dashboard.jpg", caption: "At-a-glance stats, recent option sets, and quick actions all in one place." },
@@ -214,24 +185,46 @@ function ScreenshotGallery() {
 export default function LandingPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   // <ScrollRestoration /> resets scroll to the top on in-page hash navigations
-  // after the first one, so re-scroll to the target section after each hash change.
+  // after the first one, so re-scroll to the target section after each hash change,
+  // and also scroll when clicking an anchor whose hash already matches window.location.hash.
   useEffect(() => {
+    const scrollToHash = (hash, smooth = false) => {
+      if (!hash || hash.length < 2) return;
+      let target = null;
+      try {
+        target = document.getElementById(decodeURIComponent(hash.slice(1)));
+      } catch {
+        target = document.getElementById(hash.slice(1));
+      }
+      if (target) {
+        target.scrollIntoView(smooth ? { behavior: "smooth" } : undefined);
+      }
+    };
     const onHashChange = () => {
       const hash = window.location.hash;
       if (!hash || hash.length < 2) return;
       window.setTimeout(() => {
         if (window.location.hash !== hash) return;
-        let target = null;
-        try {
-          target = document.getElementById(decodeURIComponent(hash.slice(1)));
-        } catch {
-          target = document.getElementById(hash.slice(1));
-        }
-        if (target) target.scrollIntoView();
+        scrollToHash(hash);
       }, 60);
     };
+    const onDocumentClick = (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const anchor = e.target instanceof Element ? e.target.closest('a[href^="#"]') : null;
+      if (!anchor) return;
+      const href = anchor.getAttribute("href");
+      if (!href || href.length < 2) return;
+      if (window.location.hash === href) {
+        e.preventDefault();
+        scrollToHash(href, true);
+      }
+    };
     window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
+    document.addEventListener("click", onDocumentClick);
+    return () => {
+      window.removeEventListener("hashchange", onHashChange);
+      document.removeEventListener("click", onDocumentClick);
+    };
   }, []);
   return (
     <div style={{ fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif", color: "#111827", overflowX: "hidden" }}>
@@ -269,7 +262,6 @@ export default function LandingPage() {
           .mo-features-grid { grid-template-columns: 1fr 1fr !important; }
           .mo-steps-grid { flex-direction: column !important; }
           .mo-pricing-grid { grid-template-columns: 1fr !important; }
-          .mo-testimonials-grid { grid-template-columns: 1fr !important; }
           .mo-nav-links { display: none !important; }
           .mo-hero-text h1 { font-size: 36px !important; }
         }
@@ -380,14 +372,13 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ── SOCIAL PROOF BAR ───────────────────────── */}
+      {/* ── HIGHLIGHTS BAR ─────────────────────────── */}
       <section style={{ background: "#111827", padding: "20px 40px" }}>
         <div style={{ maxWidth: "1100px", margin: "0 auto", display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "40px" }}>
           {[
             { n: "15+", label: "Field types" },
             { n: "7-day", label: "Free trial" },
             { n: "100%", label: "No-code setup" },
-            { n: "5★", label: "Shopify rated" },
           ].map(({ n, label }) => (
             <div key={label} style={{ textAlign: "center" }}>
               <div style={{ fontSize: "26px", fontWeight: 900, color: "#34d399" }}>{n}</div>
@@ -544,30 +535,8 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ── TESTIMONIALS ───────────────────────────── */}
-      <section style={{ padding: "80px 40px", background: "#f8fafc" }}>
-        <div style={{ maxWidth: "1100px", margin: "0 auto" }}>
-          <div style={{ textAlign: "center", marginBottom: "52px" }}>
-            <h2 style={{ fontSize: "38px", fontWeight: 900, color: "#111827", letterSpacing: "-0.02em", marginBottom: "12px" }}>Merchants love it</h2>
-            <p style={{ fontSize: "17px", color: "#6b7280" }}>Real results from real Shopify stores.</p>
-          </div>
-          <div className="mo-testimonials-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "20px" }}>
-            {TESTIMONIALS.map(t => (
-              <div key={t.name} style={{ background: "#fff", border: "1px solid #e5e7eb", borderRadius: "14px", padding: "28px" }}>
-                <Stars n={t.stars} />
-                <p style={{ fontSize: "14px", color: "#374151", lineHeight: 1.75, marginBottom: "20px" }}>"{t.quote}"</p>
-                <div style={{ borderTop: "1px solid #f3f4f6", paddingTop: "16px" }}>
-                  <div style={{ fontWeight: 700, color: "#111827", fontSize: "14px" }}>{t.name}</div>
-                  <div style={{ fontSize: "12px", color: "#9ca3af", marginTop: "2px" }}>{t.store}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
       {/* ── FAQ ─────────────────────────────────────── */}
-      <section id="faq" style={{ padding: "80px 40px", background: "#fff" }}>
+      <section id="faq" style={{ padding: "80px 40px", background: "#f8fafc" }}>
         <div style={{ maxWidth: "720px", margin: "0 auto" }}>
           <div style={{ textAlign: "center", marginBottom: "48px" }}>
             <h2 style={{ fontSize: "38px", fontWeight: 900, color: "#111827", letterSpacing: "-0.02em", marginBottom: "12px" }}>Frequently asked questions</h2>
@@ -631,9 +600,11 @@ export default function LandingPage() {
                 ))}
               </div>
               <div>
-                <div style={{ fontSize: "12px", fontWeight: 700, color: "#6b7280", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: "14px" }}>Legal</div>
+                <div style={{ fontSize: "12px", fontWeight: 700, color: "#6b7280", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: "14px" }}>Support & Legal</div>
                 {[
+                  { label: "Support", href: "/support" },
                   { label: "Privacy Policy", href: "/privacy" },
+                  { label: "Terms of Service", href: "/terms" },
                 ].map(l => (
                   <div key={l.label} style={{ marginBottom: "10px" }}>
                     <a href={l.href} style={{ fontSize: "13px", color: "#9ca3af" }}>{l.label}</a>
