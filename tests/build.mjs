@@ -2,12 +2,16 @@ import { build } from "esbuild";
 import path from "node:path";
 const mock = path.resolve("tests/mocks/shopify.server.js");
 await build({
-  entryPoints: ["tests/shop-isolation.test.mjs"],
+  entryPoints: [
+    "tests/shop-isolation.test.mjs",
+    "tests/gdpr-webhooks.test.mjs",
+  ],
   bundle: true,
   platform: "node",
   format: "esm",
   jsx: "automatic",
-  outfile: "tests/.build/shop-isolation.test.mjs",
+  outdir: "tests/.build",
+  outExtension: { ".js": ".mjs" },
   packages: "external",
   plugins: [{
     name: "mock-shopify",
