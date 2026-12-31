@@ -19,7 +19,7 @@ topics = ["app/uninstalled"]
 uri = "/webhooks/app/uninstalled"
 
 [access_scopes]
-scopes = "write_metaobject_definitions,write_metaobjects,write_products"
+scopes = "read_products,read_orders,read_files,write_files"
 optional_scopes = []
 use_legacy_install_flow = false
 

@@ -71,7 +71,7 @@ The workflow command is: `npx prisma generate && npx react-router dev`
 - `SHOPIFY_API_SECRET` — From Shopify Partner dashboard → App → API credentials (Secret)
 - `PORT` — Set to `5000`
 - `SHOPIFY_APP_URL` — Set to `http://localhost:5000` for dev; production URL for deploy
-- `SCOPES` — `write_metaobject_definitions,write_metaobjects,write_products`
+- `SCOPES` — `read_products,read_orders,read_files,write_files`
 
 ## Important Notes
 - This is a **Shopify embedded app** — it only works fully when installed from Shopify Admin via OAuth.
