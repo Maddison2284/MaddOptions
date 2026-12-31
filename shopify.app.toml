@@ -2,7 +2,7 @@
 
 client_id = "8a51f55fdb454db72843ad8e6b898e2a"
 name = "MaddOptions"
-application_url = "https://madd-options.replit.app"
+application_url = "https://maddoptions.com"
 embedded = true
 
 [build]
@@ -40,11 +40,11 @@ use_legacy_install_flow = false
 
 [auth]
 redirect_urls = [
-  "https://madd-options.replit.app/auth/callback",
-  "https://madd-options.replit.app/api/auth/callback"
+  "https://maddoptions.com/auth/callback",
+  "https://maddoptions.com/api/auth/callback"
 ]
 
 [app_proxy]
-url = "https://madd-options.replit.app/apps/maddoptions"
+url = "https://maddoptions.com/apps/maddoptions"
 subpath = "maddoptions"
 prefix = "apps"
