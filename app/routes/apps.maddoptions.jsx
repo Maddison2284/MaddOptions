@@ -1,6 +1,11 @@
 import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
 import { generateUploadToken } from "./apps.maddoptions.upload";
+import {
+  applyLinkedVariantPricing,
+  collectLinkedVariantIds,
+  fetchLinkedVariants,
+} from "../utils/linked-variant-pricing.server.js";
 
 function parseJson(value, fallback = {}) {
   try {
@@ -222,11 +227,20 @@ export async function loader({ request }) {
       }
     }
 
+    // Option B pricing: only merchant-linked variants charge extra, and the
+    // storefront shows the linked variant's real price from the Admin API.
+    const normalizedOptionSet = normalizeOptionSet(optionSet);
+    if (normalizedOptionSet) {
+      const linkedIds = collectLinkedVariantIds(optionSet);
+      const variantMap = await fetchLinkedVariants(admin, linkedIds);
+      applyLinkedVariantPricing(normalizedOptionSet, variantMap);
+    }
+
     return jsonResponse({
       ok: true,
       source,
       productId: productId || null,
-      optionSet: normalizeOptionSet(optionSet),
+      optionSet: normalizedOptionSet,
       sizeChart,
       theme: {
         accentColor:     themeData.accentColor     || "#008060",

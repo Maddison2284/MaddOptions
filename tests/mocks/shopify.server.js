@@ -15,7 +15,17 @@ export const EARLY_BIRD_LIMIT = 100;
 export const TRIAL_DAYS = 7;
 
 const admin = {
-  graphql: async () => ({ json: async () => ({ data: { shop: { myshopifyDomain: "" } } }) }),
+  graphql: async (query, opts) => {
+    if (typeof query === "string" && query.includes("MaddOptionsLinkedVariants")) {
+      const ids = opts?.variables?.ids || [];
+      const known = {
+        "gid://shopify/ProductVariant/10": { id: "gid://shopify/ProductVariant/10", title: "Gold", displayName: "Wrap - Gold", price: "4.25", availableForSale: true, product: { title: "Wrap" } },
+        "gid://shopify/ProductVariant/30": { id: "gid://shopify/ProductVariant/30", title: "Default Title", displayName: "Engraving", price: "12.00", availableForSale: false, product: { title: "Engraving" } },
+      };
+      return { json: async () => ({ data: { nodes: ids.map((id) => known[id] || null) } }) };
+    }
+    return { json: async () => ({ data: { shop: { myshopifyDomain: "" } } }) };
+  },
 };
 
 function headerShop(request) {
@@ -39,7 +49,7 @@ export const authenticate = {
     appProxy: async (request) => {
       const shop = new URL(request.url).searchParams.get("shop");
       setCurrentShop(shop);
-      return { session: { shop }, admin: null };
+      return { session: { shop }, admin };
     },
   },
 };

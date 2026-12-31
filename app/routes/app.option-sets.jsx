@@ -4,6 +4,17 @@ import { Page, Layout, Modal, Text } from "@shopify/polaris";
 import prisma from "../db.server";
 import { requireAdmin } from "../auth.server";
 import { SWATCH_CLIP_PATHS, isClippedShape, swatchBorderRadius, swatchDim } from "../utils/swatchShape";
+import {
+  collectLinkedVariantIds,
+  fetchLinkedVariants,
+} from "../utils/linked-variant-pricing.server.js";
+
+/** Numeric part of a variant id or GID (client-safe copy of the server helper). */
+function numericVariantId(value) {
+  if (value === null || value === undefined) return "";
+  const m = String(value).trim().match(/(\d+)\s*$/);
+  return m ? m[1] : "";
+}
 
 function parseJson(value, fallback = {}) {
   try {
@@ -107,6 +118,69 @@ function getDefaultSelections(options) {
   return initial;
 }
 
+/** Admin preview: only a choice linked to a variant charges, at that variant's price. */
+
+/**
+ * Linked add-on variant control (Option B). Only a choice or field linked to one
+ * of the merchant's own Shopify variants charges extra, at that variant's price.
+ */
+function LinkedVariantControl({ linkedVariantId, title, price, missing, onPick, onClear, hasResourcePicker, compact = false }) {
+  const linked = !!linkedVariantId;
+  const priceText = price !== undefined && price !== null && price !== "" ? "$" + Number(price).toFixed(2) : "";
+  return (
+    <div style={{ border: "1px solid " + (linked ? "#a7f3d0" : "#e1e3e5"), background: linked ? "#f0fdf9" : "#fafbfb", borderRadius: "8px", padding: compact ? "8px 10px" : "10px 12px" }}>
+      {linked ? (
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", justifyContent: "space-between" }}>
+          <div style={{ fontSize: "12.5px", color: missing ? "#b91c1c" : "#065f46" }}>
+            {missing ? (
+              <>Linked variant was deleted or is unavailable. This option no longer charges extra. Choose another variant.</>
+            ) : (
+              <>
+                <strong>Charges extra:</strong> {title || "Linked variant"}{priceText ? " (" + priceText + ")" : ""}
+                <div style={{ fontSize: "11px", color: "#6d7175", marginTop: "2px" }}>Variant {String(linkedVariantId).split("/").pop()} is added to the cart with this selection.</div>
+              </>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <button type="button" onClick={onPick} style={{ padding: "5px 10px", borderRadius: "6px", border: "1px solid #babec3", background: "#fff", cursor: "pointer", fontSize: "12px", fontWeight: 600 }}>
+              Change variant
+            </button>
+            <button type="button" onClick={onClear} style={{ padding: "5px 10px", borderRadius: "6px", border: "1px solid #fecaca", background: "#fff1f2", color: "#b91c1c", cursor: "pointer", fontSize: "12px", fontWeight: 600 }}>
+              Remove
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", justifyContent: "space-between" }}>
+          <div style={{ fontSize: "12px", color: "#6d7175" }}>No linked variant, so this does not charge extra.</div>
+          <button type="button" onClick={onPick} style={{ padding: "5px 10px", borderRadius: "6px", border: "1px solid #babec3", background: "#fff", cursor: "pointer", fontSize: "12px", fontWeight: 600 }}>
+            Link a variant to charge extra
+          </button>
+        </div>
+      )}
+      {!hasResourcePicker && (
+        <div style={{ marginTop: "6px", fontSize: "11px", color: "#6d7175" }}>
+          Variant picker unavailable here. Paste a variant ID instead:{" "}
+          <input
+            defaultValue={linkedVariantId || ""}
+            placeholder="gid://shopify/ProductVariant/123"
+            onBlur={(e) => {
+              const v = e.target.value.trim();
+              if (v !== (linkedVariantId || "")) onPick(v);
+            }}
+            style={{ fontSize: "11px", padding: "3px 6px", border: "1px solid #babec3", borderRadius: "6px", width: "240px" }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function choicePreviewPrice(choice) {
+  if (!choice?.linkedVariantId) return 0;
+  return Number(choice.linkedVariantPrice || 0) || 0;
+}
+
 function calculatePreviewPrice(basePrice, options, selections) {
   let total = Number(basePrice) || 0;
 
@@ -118,7 +192,7 @@ function calculatePreviewPrice(basePrice, options, selections) {
       ? selectedValue.length > 0
       : String(selectedValue || "").trim() !== "";
 
-    const fieldFlatPrice = Number(option?.config?.flatPrice || 0);
+    const fieldFlatPrice = option?.config?.linkedVariantId ? Number(option?.config?.linkedVariantPrice || 0) : 0;
     if (hasValue && fieldFlatPrice) {
       total += fieldFlatPrice;
     }
@@ -129,7 +203,7 @@ function calculatePreviewPrice(basePrice, options, selections) {
       const selectedArray = Array.isArray(selectedValue) ? selectedValue : [];
       option.choices.forEach((choice) => {
         if (selectedArray.includes(choice.label)) {
-          total += Number(choice.price || 0);
+          total += choicePreviewPrice(choice);
         }
       });
       return;
@@ -137,7 +211,7 @@ function calculatePreviewPrice(basePrice, options, selections) {
 
     const foundChoice = option.choices.find((choice) => choice.label === selectedValue);
     if (foundChoice) {
-      total += Number(foundChoice.price || 0);
+      total += choicePreviewPrice(foundChoice);
     }
   });
 
@@ -145,7 +219,7 @@ function calculatePreviewPrice(basePrice, options, selections) {
 }
 
 export async function loader({ request }) {
-  await requireAdmin(request);
+  const { admin } = await requireAdmin(request);
 
   const optionSets = await prisma.optionSet.findMany({
     include: {
@@ -177,7 +251,12 @@ export async function loader({ request }) {
     imageSwatch: settingMap["settings.imageSwatch"] || { shape: "rounded", size: "medium", showLabel: true, imageFit: "cover" },
   };
 
-  return { optionSets, products, collections, theme, fieldSettings };
+  // Show each linked add-on variant's current title and price (live from Shopify when possible).
+  const linkedIds = new Set();
+  optionSets.forEach((set) => collectLinkedVariantIds(set).forEach((id) => linkedIds.add(id)));
+  const linkedVariants = (await fetchLinkedVariants(admin, [...linkedIds])) || {};
+
+  return { optionSets, products, collections, theme, fieldSettings, linkedVariants };
 }
 
 export async function action({ request }) {
@@ -310,6 +389,8 @@ export async function action({ request }) {
             linkedVariantId: choice.linkedVariantId || null,
             configJson: JSON.stringify({
               defaultSelected: !!choice.defaultSelected,
+              linkedVariantTitle: choice.linkedVariantId ? choice.linkedVariantTitle || "" : "",
+              linkedVariantPrice: choice.linkedVariantId ? choice.linkedVariantPrice || "" : "",
             }),
           })),
         }
@@ -764,7 +845,7 @@ function PreviewField({ option, value, onChange, theme, fieldSettings }) {
             {option.choices.map((choice) => (
               <option key={choice.id} value={choice.label}>
                 {choice.label}
-                {Number(choice.price || 0) ? ` (+$${Number(choice.price || 0).toFixed(2)})` : ""}
+                {choicePreviewPrice(choice) ? ` (+$${choicePreviewPrice(choice).toFixed(2)})` : ""}
               </option>
             ))}
             {showClear && !option.isRequired && <option value="">— None / Clear —</option>}
@@ -809,7 +890,7 @@ function PreviewField({ option, value, onChange, theme, fieldSettings }) {
                     }}
                   >
                     {choice.label}
-                    {Number(choice.price || 0) ? ` (+$${Number(choice.price || 0).toFixed(2)})` : ""}
+                    {choicePreviewPrice(choice) ? ` (+$${choicePreviewPrice(choice).toFixed(2)})` : ""}
                   </button>
                 );
               })}
@@ -858,8 +939,8 @@ function PreviewField({ option, value, onChange, theme, fieldSettings }) {
                     <StyledCheckIcon checked={checked} accent={accent} accentText={accentText} iconStyle={radioIndicatorStyle} />
                   )}
                   <span style={{ flex: 1, color: "#111827" }}>{choice.label}</span>
-                  {Number(choice.price || 0) ? (
-                    <span style={pricePillStyle()}>+${Number(choice.price || 0).toFixed(2)}</span>
+                  {choicePreviewPrice(choice) ? (
+                    <span style={pricePillStyle()}>+${choicePreviewPrice(choice).toFixed(2)}</span>
                   ) : null}
                 </div>
               );
@@ -911,8 +992,8 @@ function PreviewField({ option, value, onChange, theme, fieldSettings }) {
               >
                 <StyledCheckIcon checked={checked} accent={accent} accentText={accentText} iconStyle={effectiveIconStyle} />
                 <span style={{ flex: 1, color: "#111827" }}>{choice.label}</span>
-                {Number(choice.price || 0) ? (
-                  <span style={pricePillStyle()}>+${Number(choice.price || 0).toFixed(2)}</span>
+                {choicePreviewPrice(choice) ? (
+                  <span style={pricePillStyle()}>+${choicePreviewPrice(choice).toFixed(2)}</span>
                 ) : null}
               </div>
             );
@@ -1011,9 +1092,9 @@ function PreviewField({ option, value, onChange, theme, fieldSettings }) {
                       {choice.label}
                     </div>
                   )}
-                  {Number(choice.price || 0) ? (
+                  {choicePreviewPrice(choice) ? (
                     <div style={{ fontSize: "12px", color: "#0f766e", marginTop: "2px", fontWeight: 700 }}>
-                      +${Number(choice.price || 0).toFixed(2)}
+                      +${choicePreviewPrice(choice).toFixed(2)}
                     </div>
                   ) : null}
                 </button>
@@ -1116,8 +1197,8 @@ function PreviewField({ option, value, onChange, theme, fieldSettings }) {
                   {checked && <div style={{ width: "8px", height: "8px", borderRadius: "999px", background: accent }} />}
                 </div>
                 <span style={{ flex: 1, color: "#111827" }}>{choice.label}</span>
-                {Number(choice.price || 0) ? (
-                  <span style={pricePillStyle()}>+${Number(choice.price || 0).toFixed(2)}</span>
+                {choicePreviewPrice(choice) ? (
+                  <span style={pricePillStyle()}>+${choicePreviewPrice(choice).toFixed(2)}</span>
                 ) : null}
               </div>
             );
@@ -1304,7 +1385,7 @@ const TYPE_LABELS = Object.fromEntries(FIELD_TYPES.map((f) => [f.type, f.label])
 const TYPE_ICONS = Object.fromEntries(FIELD_TYPES.map((f) => [f.type, f.icon]));
 
 export default function OptionSetsPage() {
-  const { optionSets, products, collections, theme, fieldSettings } = useLoaderData();
+  const { optionSets, products, collections, theme, fieldSettings, linkedVariants = {} } = useLoaderData();
   const location = useLocation();
   const navigation = useNavigation();
   const autoLoadedIdRef = useRef(null);
@@ -1347,6 +1428,74 @@ export default function OptionSetsPage() {
   useEffect(() => {
     setHasResourcePicker(typeof window !== "undefined" && typeof window.shopify?.resourcePicker === "function");
   }, []);
+
+  // Pick one of the merchant's own variants to charge as an add-on.
+  // target: { optionId, choiceId } for a choice, or { optionId, field: true } for a field-level link.
+  async function pickLinkedVariant(target, manualId) {
+    let picked = null;
+    if (typeof manualId === "string") {
+      if (!manualId) return;
+      picked = { id: manualId, title: "", price: "" };
+    } else {
+      if (typeof window === "undefined" || typeof window.shopify?.resourcePicker !== "function") return;
+      const selected = await window.shopify.resourcePicker({ type: "variant", multiple: false, action: "select" });
+      const list = Array.isArray(selected) ? selected : selected?.selection;
+      if (!list || !list.length) return;
+      const v = list[0];
+      const productTitle = v.product?.title || "";
+      const variantTitle = v.title && v.title !== "Default Title" ? v.title : "";
+      picked = {
+        id: v.id,
+        title: v.displayName || [productTitle, variantTitle].filter(Boolean).join(" - ") || variantTitle || productTitle,
+        price: v.price !== undefined && v.price !== null ? String(v.price) : "",
+      };
+    }
+    if (target.field) {
+      updateOptionConfig(target.optionId, "linkedVariantId", picked.id);
+      updateOptionConfig(target.optionId, "linkedVariantTitle", picked.title);
+      updateOptionConfig(target.optionId, "linkedVariantPrice", picked.price);
+      updateOptionConfig(target.optionId, "linkedVariantMissing", false);
+      return;
+    }
+    setOptions((prev) =>
+      prev.map((option) =>
+        option.id === target.optionId
+          ? {
+              ...option,
+              choices: option.choices.map((choice) =>
+                choice.id === target.choiceId
+                  ? { ...choice, linkedVariantId: picked.id, linkedVariantTitle: picked.title, linkedVariantPrice: picked.price, linkedVariantMissing: false }
+                  : choice
+              ),
+            }
+          : option
+      )
+    );
+  }
+
+  function clearLinkedVariant(target) {
+    if (target.field) {
+      updateOptionConfig(target.optionId, "linkedVariantId", "");
+      updateOptionConfig(target.optionId, "linkedVariantTitle", "");
+      updateOptionConfig(target.optionId, "linkedVariantPrice", "");
+      updateOptionConfig(target.optionId, "linkedVariantMissing", false);
+      return;
+    }
+    setOptions((prev) =>
+      prev.map((option) =>
+        option.id === target.optionId
+          ? {
+              ...option,
+              choices: option.choices.map((choice) =>
+                choice.id === target.choiceId
+                  ? { ...choice, linkedVariantId: "", linkedVariantTitle: "", linkedVariantPrice: "", linkedVariantMissing: false }
+                  : choice
+              ),
+            }
+          : option
+      )
+    );
+  }
 
   const productTitleMap = useMemo(
     () => Object.fromEntries(products.map((p) => [p.id, p.title])),
@@ -1420,7 +1569,13 @@ export default function OptionSetsPage() {
 
   function loadSet(set) {
     const loadedOptions = set.fields.map((field) => {
-      const config = parseJson(field.configJson, fieldBaseConfig(field.type));
+      const config = { ...fieldBaseConfig(field.type), ...parseJson(field.configJson, {}) };
+      const liveField = config.linkedVariantId ? linkedVariants[numericVariantId(config.linkedVariantId)] : null;
+      if (liveField && !liveField.missing) {
+        config.linkedVariantTitle = liveField.title;
+        config.linkedVariantPrice = String(liveField.price ?? "");
+      }
+      config.linkedVariantMissing = !!(liveField && liveField.missing);
       return {
         id: Date.now() + Math.random(),
         name: field.label,
@@ -1431,6 +1586,7 @@ export default function OptionSetsPage() {
         config,
         choices: field.choices.map((choice) => {
           const choiceConfig = parseJson(choice.configJson, {});
+          const liveChoice = choice.linkedVariantId ? linkedVariants[numericVariantId(choice.linkedVariantId)] : null;
           return {
             id: Date.now() + Math.random(),
             label: choice.label,
@@ -1439,6 +1595,9 @@ export default function OptionSetsPage() {
             colorHex: choice.colorHex || "#cccccc",
             defaultSelected: !!choiceConfig.defaultSelected,
             linkedVariantId: choice.linkedVariantId || "",
+            linkedVariantTitle: liveChoice && !liveChoice.missing ? liveChoice.title : choiceConfig.linkedVariantTitle || "",
+            linkedVariantPrice: liveChoice && !liveChoice.missing ? String(liveChoice.price ?? "") : choiceConfig.linkedVariantPrice || "",
+            linkedVariantMissing: !!(liveChoice && liveChoice.missing),
           };
         }),
       };
@@ -1851,16 +2010,20 @@ export default function OptionSetsPage() {
               </div>
               <div>
                 <label style={{ display: "block", fontWeight: 600, marginBottom: "5px", fontSize: "12.5px" }}>
-                  Add-on Price ($)
+                  Add-on charge
                 </label>
-                <input
-                  value={option.config.flatPrice}
-                  onChange={(e) => updateOptionConfig(option.id, "flatPrice", e.target.value)}
-                  style={inputStyle()}
-                  placeholder="0"
+                <LinkedVariantControl
+                  linkedVariantId={option.config.linkedVariantId || ""}
+                  title={option.config.linkedVariantTitle || ""}
+                  price={option.config.linkedVariantPrice}
+                  missing={!!option.config.linkedVariantMissing}
+                  hasResourcePicker={hasResourcePicker}
+                  onPick={(manualId) => pickLinkedVariant({ optionId: option.id, field: true }, typeof manualId === "string" ? manualId : undefined)}
+                  onClear={() => clearLinkedVariant({ optionId: option.id, field: true })}
                 />
                 <div style={{ marginTop: "4px", fontSize: "11px", color: "#6d7175", lineHeight: 1.4 }}>
-                  Extra charge added to the cart when this field has a value. Leave blank or 0 for no extra cost. For per-choice pricing, set the price on each choice below.
+                  Only a linked Shopify variant charges extra. When this field has a value, the linked variant is added to the cart at its own price. For per-choice charges, link a variant on each choice below.
+                  {Number(option.config.flatPrice || 0) !== 0 && !option.config.linkedVariantId ? " The previously typed price of $" + Number(option.config.flatPrice).toFixed(2) + " is not charged." : ""}
                 </div>
               </div>
               <div>
@@ -2271,9 +2434,11 @@ export default function OptionSetsPage() {
                           +Price ($)
                         </label>
                         <input
-                          value={choice.price}
-                          onChange={(e) => updateChoice(option.id, choice.id, "price", e.target.value)}
-                          style={inputStyle()}
+                          value={choice.linkedVariantId ? String(choice.linkedVariantPrice || "0") : "0"}
+                          readOnly
+                          disabled
+                          title="Display only. The charged add-on price comes from the linked variant."
+                          style={{ ...inputStyle(), background: "#f1f2f4", color: "#6d7175", cursor: "not-allowed" }}
                         />
                       </div>
                       <div>
@@ -2297,23 +2462,21 @@ export default function OptionSetsPage() {
                       </button>
                     </div>
 
-                    {/* Linked variant */}
+                    {/* Linked variant (Option B: only linked variants charge extra) */}
                     <div style={{ marginBottom: "8px" }}>
                       <label style={{ display: "block", fontWeight: 600, marginBottom: "4px", fontSize: "12px" }}>
-                        Linked Shopify Variant (optional)
+                        Linked Shopify variant (charges extra)
                       </label>
-                      <select
-                        value={choice.linkedVariantId || ""}
-                        onChange={(e) => updateChoice(option.id, choice.id, "linkedVariantId", e.target.value)}
-                        style={inputStyle()}
-                      >
-                        <option value="">No linked variant</option>
-                        {variantOptions.map((variant) => (
-                          <option key={variant.id} value={variant.id}>
-                            {variant.label}
-                          </option>
-                        ))}
-                      </select>
+                      <LinkedVariantControl
+                        compact
+                        linkedVariantId={choice.linkedVariantId || ""}
+                        title={choice.linkedVariantTitle || ""}
+                        price={choice.linkedVariantPrice}
+                        missing={!!choice.linkedVariantMissing}
+                        hasResourcePicker={hasResourcePicker}
+                        onPick={(manualId) => pickLinkedVariant({ optionId: option.id, choiceId: choice.id }, typeof manualId === "string" ? manualId : undefined)}
+                        onClear={() => clearLinkedVariant({ optionId: option.id, choiceId: choice.id })}
+                      />
                     </div>
 
                     {/* Image swatch */}

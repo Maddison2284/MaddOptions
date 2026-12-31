@@ -5,6 +5,7 @@ await build({
   entryPoints: [
     "tests/shop-isolation.test.mjs",
     "tests/gdpr-webhooks.test.mjs",
+    "tests/addon-pricing.test.mjs",
   ],
   bundle: true,
   platform: "node",

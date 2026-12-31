@@ -164,6 +164,10 @@
   }
   .mo-price-summary-label { color: #374151; }
   .mo-price-summary-amount { font-weight: 700; color: #111827; }
+  .mo-cart-error {
+    margin-top: 12px; padding: 10px 12px; border: 1px solid #fca5a5; background: #fef2f2;
+    color: #991b1b; border-radius: var(--mo-radius, 8px); font-size: 13px;
+  }
 
   /* Size guide button */
   .mo-size-guide-wrap { margin-bottom: 14px; }
@@ -223,6 +227,7 @@
   }
 </style>
 
+<script src="{{ 'madd-options-cart.js' | asset_url }}"><\/script>
 <script>
 (function () {
   var blockId  = '{{ block.id }}';
@@ -260,6 +265,65 @@
     return (n > 0 ? '+' : '') + '$' + Math.abs(n).toFixed(2);
   }
   function uid() { return 'mo-' + Math.random().toString(36).slice(2, 8); }
+
+  /* ── linked add-on variants (Option B) ───────────────────────
+     Only a choice/field linked to a merchant's own variant charges extra.
+     The price shown is that variant's real price (resolved by the app proxy). */
+  var MOCart = window.MaddOptionsCart || null;
+  function moNumId(v) {
+    var m = String(v || '').trim().match(/(\d+)\s*$/);
+    return m ? m[1] : '';
+  }
+  function choiceLinkedId(c) { return moNumId(c && c.linkedVariantId); }
+  function choicePrice(c) {
+    if (!choiceLinkedId(c)) return 0;
+    var lv = c.linkedVariant;
+    if (!lv || lv.missing || lv.price === null || lv.price === undefined || lv.price === '') return 0;
+    var p = Number(lv.price);
+    return isFinite(p) && p > 0 ? p : 0;
+  }
+  function fieldLinkedId(f) { return moNumId(f && f.config && f.config.linkedVariantId); }
+  function fieldPrice(f) {
+    if (!fieldLinkedId(f)) return 0;
+    var lv = f.linkedVariant;
+    if (!lv || lv.missing || lv.price === null || lv.price === undefined || lv.price === '') return 0;
+    var p = Number(lv.price);
+    return isFinite(p) && p > 0 ? p : 0;
+  }
+  function linkAttrs(id) { return id ? ' data-linked-variant="' + esc(id) + '"' : ''; }
+  function choiceLinkAttrs(c) { return linkAttrs(choiceLinkedId(c)); }
+
+  /* Fallback when the app proxy could not look up variant prices (linkedVariant.resolved === false):
+     read the real price from the storefront's /variants/{id}.js endpoint. */
+  function resolveUnresolvedLinks(fields) {
+    var pending = [];
+    function need(link) { return link && link.id && link.resolved === false; }
+    fields.forEach(function (f) {
+      if (need(f.linkedVariant)) pending.push(f.linkedVariant);
+      (f.choices || []).forEach(function (c) { if (need(c.linkedVariant)) pending.push(c.linkedVariant); });
+    });
+    if (!pending.length) return Promise.resolve();
+    var root = (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) || '/';
+    var ids = {};
+    pending.forEach(function (l) { ids[l.id] = true; });
+    return Promise.all(Object.keys(ids).map(function (id) {
+      return fetch(root + 'variants/' + id + '.js', { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (v) { return [id, v]; })
+        .catch(function () { return [id, null]; });
+    })).then(function (pairs) {
+      var found = {};
+      pairs.forEach(function (pr) { found[pr[0]] = pr[1]; });
+      pending.forEach(function (l) {
+        var v = found[l.id];
+        l.resolved = true;
+        if (!v) { l.missing = true; l.available = false; return; }
+        l.price = (Number(v.price || 0) / 100).toFixed(2);
+        l.available = v.available !== false;
+        l.title = v.name || v.title || '';
+      });
+    });
+  }
 
   /* ── CSS vars from theme ──────────────────────────────────── */
   function applyTheme(theme) {
@@ -403,7 +467,7 @@
     var label = field.label || 'Option';
     var req   = field.isRequired;
     var help  = field.helpText ? '<div class="mo-help">' + esc(field.helpText) + '</div>' : '';
-    var price = field.flatPrice ? '<span class="mo-price-tag">' + fmtPrice(field.flatPrice) + '</span>' : '';
+    var price = fieldPrice(field) ? '<span class="mo-price-tag">' + fmtPrice(fieldPrice(field)) + '</span>' : '';
     var labelHtml = '<label class="mo-label" for="' + id + '">' + esc(label) + (req ? '<span class="mo-required">*</span>' : '') + price + '</label>';
     var errHtml   = '<div class="mo-field-error" data-field-error="' + esc(field.id) + '">This field is required.</div>';
     var inner;
@@ -437,8 +501,8 @@
     else if (type === 'dropdown' || type === 'select') {
       var opts = '<option value="">— Choose —</option>';
       (field.choices || []).forEach(function (c) {
-        var priceStr = c.price ? ' ' + fmtPrice(c.price) : '';
-        opts += '<option value="' + esc(c.value || c.label) + '" data-price="' + (c.price || 0) + '">' + esc(c.label) + priceStr + '</option>';
+        var priceStr = choicePrice(c) ? ' ' + fmtPrice(choicePrice(c)) : '';
+        opts += '<option value="' + esc(c.value || c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + '>' + esc(c.label) + priceStr + '</option>';
       });
       inner = '<select id="' + id + '" class="mo-select" style="border-radius:var(--mo-radius,8px)" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '"' + (req ? ' required' : '') + '>' + opts + '</select>';
     }
@@ -457,9 +521,9 @@
     else if (type === 'radio' || type === 'radio_button') {
       var rows = (field.choices || []).map(function (c) {
         var cid = uid();
-        var priceStr = c.price ? '<span class="mo-price-tag">' + fmtPrice(c.price) + '</span>' : '';
+        var priceStr = choicePrice(c) ? '<span class="mo-price-tag">' + fmtPrice(choicePrice(c)) + '</span>' : '';
         return '<label class="mo-choice-row" for="' + cid + '">'
-          + '<input type="radio" id="' + cid + '" name="mo-r-' + field.id + '" value="' + esc(c.value || c.label) + '" data-price="' + (c.price || 0) + '" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-choice-label="' + esc(c.label) + '"' + (req ? ' required' : '') + '>'
+          + '<input type="radio" id="' + cid + '" name="mo-r-' + field.id + '" value="' + esc(c.value || c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + ' data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-choice-label="' + esc(c.label) + '"' + (req ? ' required' : '') + '>'
           + '<div class="mo-custom-radio"><div class="mo-dot"></div></div>'
           + '<span class="mo-choice-label">' + esc(c.label) + priceStr + '</span>'
           + '</label>';
@@ -470,9 +534,9 @@
     else if (type === 'checkbox' || type === 'multi_select') {
       var rows2 = (field.choices || []).map(function (c) {
         var cid = uid();
-        var priceStr = c.price ? '<span class="mo-price-tag">' + fmtPrice(c.price) + '</span>' : '';
+        var priceStr = choicePrice(c) ? '<span class="mo-price-tag">' + fmtPrice(choicePrice(c)) + '</span>' : '';
         return '<label class="mo-choice-row" for="' + cid + '">'
-          + '<input type="checkbox" id="' + cid + '" value="' + esc(c.value || c.label) + '" data-price="' + (c.price || 0) + '" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-choice-label="' + esc(c.label) + '">'
+          + '<input type="checkbox" id="' + cid + '" value="' + esc(c.value || c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + ' data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-choice-label="' + esc(c.label) + '">'
           + '<div class="mo-custom-check"><svg class="mo-check-svg" width="11" height="9" viewBox="0 0 11 9" fill="none"><path d="M1 4.5L4 7.5L10 1" stroke="var(--mo-accent-text,#fff)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>'
           + '<span class="mo-choice-label">' + esc(c.label) + priceStr + '</span>'
           + '</label>';
@@ -483,8 +547,8 @@
     /* color swatch */
     else if (type === 'color' || type === 'color_swatch') {
       var swatches = (field.choices || []).map(function (c) {
-        var priceStr = c.price ? '<div class="mo-swatch-label">' + fmtPrice(c.price) + '</div>' : '';
-        return '<div class="mo-swatch-item" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + (c.price || 0) + '" title="' + esc(c.label) + '">'
+        var priceStr = choicePrice(c) ? '<div class="mo-swatch-label">' + fmtPrice(choicePrice(c)) + '</div>' : '';
+        return '<div class="mo-swatch-item" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + ' title="' + esc(c.label) + '">'
           + '<div class="mo-color-swatch" style="background:' + esc(c.colorHex || '#cccccc') + '"></div>'
           + '<div class="mo-swatch-label">' + esc(c.label) + '</div>'
           + priceStr
@@ -498,8 +562,8 @@
         var imgContent = c.imageUrl
           ? '<img src="' + esc(c.imageUrl) + '" alt="' + esc(c.label) + '" style="width:100%;height:100%;object-fit:cover">'
           : '<span style="font-size:11px;color:#9ca3af;">' + esc(c.label.slice(0,2).toUpperCase()) + '</span>';
-        var priceStr = c.price ? '<div class="mo-swatch-label">' + fmtPrice(c.price) + '</div>' : '';
-        return '<div class="mo-swatch-item" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + (c.price || 0) + '" title="' + esc(c.label) + '">'
+        var priceStr = choicePrice(c) ? '<div class="mo-swatch-label">' + fmtPrice(choicePrice(c)) + '</div>' : '';
+        return '<div class="mo-swatch-item" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + ' title="' + esc(c.label) + '">'
           + '<div class="mo-img-swatch">' + imgContent + '</div>'
           + '<div class="mo-swatch-label">' + esc(c.label) + '</div>'
           + priceStr
@@ -535,10 +599,10 @@
     /* inline button / bundle */
     else if (type === 'bundle' || type === 'inline_button') {
       var btns = (field.choices || []).map(function (c) {
-        var priceStr = c.price ? ' <span class="mo-price-tag">' + fmtPrice(c.price) + '</span>' : '';
+        var priceStr = choicePrice(c) ? ' <span class="mo-price-tag">' + fmtPrice(choicePrice(c)) + '</span>' : '';
         return '<button type="button" class="mo-btn-choice"'
           + ' data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '"'
-          + ' data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + (c.price || 0) + '">'
+          + ' data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + '>'
           + esc(c.label) + priceStr
           + '</button>';
       }).join('');
@@ -549,7 +613,8 @@
       inner = '<input id="' + id + '" class="mo-input" type="text" style="border-radius:var(--mo-radius,8px)" placeholder="' + esc(field.placeholder || '') + '" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '"' + (req ? ' required' : '') + '>';
     }
 
-    return '<div class="mo-field" data-field-wrap="' + esc(field.id) + '" data-mo-field-label="' + esc(label) + '">' + labelHtml + help + inner + errHtml + '</div>';
+    var fieldLink = fieldLinkedId(field) ? ' data-field-linked-variant="' + esc(fieldLinkedId(field)) + '" data-field-price="' + fieldPrice(field) + '"' : '';
+    return '<div class="mo-field" data-field-wrap="' + esc(field.id) + '" data-mo-field-label="' + esc(label) + '"' + fieldLink + '>' + labelHtml + help + inner + errHtml + '</div>';
   }
 
   /* ── conditional logic (show/hide fields) ─────────────────── */
@@ -643,6 +708,11 @@
       if (moIsHiddenWrap(el)) return;
       total += Number(el.dataset.selectedPrice || 0);
     });
+    /* field-level linked add-on: charged when the field has a value */
+    rootEl.querySelectorAll('[data-field-linked-variant]').forEach(function (wrap) {
+      if (wrap.classList.contains('mo-cond-hidden')) return;
+      if (wrapHasValue(wrap)) total += Number(wrap.dataset.fieldPrice || 0);
+    });
     var existing = rootEl.querySelector('.mo-price-summary');
     if (total > 0) {
       var html = '<div class="mo-price-summary"><span class="mo-price-summary-label">Option add-ons: </span><span class="mo-price-summary-amount">+$' + total.toFixed(2) + '</span></div>';
@@ -651,6 +721,53 @@
     } else {
       if (existing) existing.remove();
     }
+  }
+
+  /* Does a field wrapper currently hold a customer value? */
+  function wrapHasValue(wrap) {
+    if (wrap.querySelector('.mo-swatch-item.selected, .mo-btn-choice.selected')) return true;
+    var found = false;
+    wrap.querySelectorAll('[data-mo-field]').forEach(function (el) {
+      if (found) return;
+      var tag = el.tagName.toLowerCase();
+      if (el.closest('.mo-toggle-wrap')) { if (el.checked) found = true; return; }
+      if (tag === 'input' && (el.type === 'radio' || el.type === 'checkbox')) { if (el.checked) found = true; return; }
+      if (tag === 'input' && el.type === 'file') {
+        if ((el.files && el.files.length) || wrap.querySelector('input[data-upload-url]')) found = true;
+        return;
+      }
+      if (tag === 'input' && el.type === 'hidden') return;
+      if (String(el.value || '').trim()) found = true;
+    });
+    return found;
+  }
+
+  /* Linked add-on variants for the current (visible) selections. */
+  function collectLinkedAddons() {
+    var addons = [];
+    function add(el, label) {
+      var id = moNumId(el.dataset.linkedVariant);
+      if (id) addons.push({ id: id, label: label || '' });
+    }
+    rootEl.querySelectorAll('input[type="radio"]:checked[data-linked-variant], input[type="checkbox"]:checked[data-linked-variant]').forEach(function (el) {
+      if (moIsHiddenWrap(el)) return;
+      add(el, el.dataset.choiceLabel || el.value);
+    });
+    rootEl.querySelectorAll('select[data-mo-field]').forEach(function (sel) {
+      if (moIsHiddenWrap(sel)) return;
+      var opt = sel.options[sel.selectedIndex];
+      if (opt && opt.dataset.linkedVariant) add(opt, sel.dataset.moLabel);
+    });
+    rootEl.querySelectorAll('.mo-swatch-item.selected[data-linked-variant], .mo-btn-choice.selected[data-linked-variant]').forEach(function (el) {
+      if (moIsHiddenWrap(el)) return;
+      add(el, el.dataset.choiceLabel || el.dataset.value);
+    });
+    rootEl.querySelectorAll('[data-field-linked-variant]').forEach(function (wrap) {
+      if (wrap.classList.contains('mo-cond-hidden')) return;
+      if (!wrapHasValue(wrap)) return;
+      addons.push({ id: moNumId(wrap.dataset.fieldLinkedVariant), label: wrap.dataset.moFieldLabel || '' });
+    });
+    return addons;
   }
 
   /* ── collect selections → Shopify line item properties ───── */
@@ -936,36 +1053,273 @@
     });
 
     /* hook into the product form */
-    var productForm = document.querySelector('form[action$="/cart/add"], form[action="/cart/add"]');
+    var productForm = document.querySelector('form[action*="/cart/add"]');
+    var moAddInFlight = false;
+
+    function cartRoot() {
+      return (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) || '/';
+    }
+    function showCartError(msg) {
+      var el = rootEl.querySelector('.mo-cart-error');
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'mo-cart-error';
+        el.setAttribute('role', 'alert');
+        rootEl.appendChild(el);
+      }
+      el.textContent = msg;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    function clearCartError() {
+      var el = rootEl.querySelector('.mo-cart-error');
+      if (el) el.remove();
+    }
+    function showValidationError() {
+      rootEl.querySelector('.mo-field-error.visible') &&
+        rootEl.querySelector('.mo-field-error.visible').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    function addonErrorMessage(detail) {
+      return 'We couldn\u2019t add your selected add-on' + (detail ? ' (' + detail + ')' : '') +
+        '. Nothing was added to your cart. Please choose a different option or try again.';
+    }
+    function jsonErrorResponse(message) {
+      return new Response(JSON.stringify({ status: 422, message: 'Cart Error', description: message }), {
+        status: 422, headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    /* Add main product + linked add-on variants in ONE /cart/add.js request.
+       If anything fails, restore the cart to its state before the request. */
+    function addWithLinkedAddons(main, addons) {
+      var cart = window.MaddOptionsCart;
+      if (!cart) return Promise.resolve({ ok: false, message: addonErrorMessage('options did not finish loading') });
+      var payload = cart.buildCartPayload(main, addons);
+      var group = payload._mo_group;
+      delete payload._mo_group;
+      var root = cartRoot();
+      var before = null;
+      return origFetch(root + 'cart.js', { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; })
+        .then(function (b) {
+          before = b;
+          return origFetch(root + 'cart/add.js', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+        })
+        .then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (res.ok && cart.addResponseComplete(payload, data)) {
+              return { ok: true, response: new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } }), data: data };
+            }
+            var detail = data && (data.description || data.message);
+            return rollback(before, group).then(function () {
+              return { ok: false, message: addonErrorMessage(typeof detail === 'string' ? detail : '') };
+            });
+          });
+        })
+        .catch(function () {
+          return rollback(before, group).then(function () {
+            return { ok: false, message: addonErrorMessage('') };
+          });
+        });
+    }
+
+    /* Undo anything a failed multi-item add left in the cart. */
+    function rollback(before, group) {
+      var cart = window.MaddOptionsCart;
+      var root = cartRoot();
+      return origFetch(root + 'cart.js', { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (after) {
+          if (!after) return;
+          var ops;
+          if (before && cart) {
+            ops = cart.rollbackChanges(before, after);
+          } else {
+            /* No snapshot: remove only lines carrying this add's group id. */
+            ops = (after.items || []).filter(function (it) {
+              return it.properties && group && it.properties._mo_group === group;
+            }).map(function (it) { return { id: it.key, quantity: 0 }; });
+          }
+          return ops.reduce(function (chain, op) {
+            return chain.then(function () {
+              return origFetch(root + 'cart/change.js', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify(op)
+              });
+            });
+          }, Promise.resolve());
+        })
+        .catch(function () { /* best effort */ });
+    }
+
+    function refreshCartUi() {
+      ['cart:refresh', 'cart:updated', 'cart:build'].forEach(function (name) {
+        try { document.dispatchEvent(new CustomEvent(name, { bubbles: true })); } catch (e) { /* ignore */ }
+      });
+    }
+
     if (productForm) {
       productForm.addEventListener('submit', function (e) {
         if (!validate()) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          rootEl.querySelector('.mo-field-error.visible') &&
-            rootEl.querySelector('.mo-field-error.visible').scrollIntoView({ behavior: 'smooth', block: 'center' });
+          showValidationError();
           return;
         }
-        injectProperties(productForm);
-      }, true);
-
-      /* also patch AJAX add-to-cart (theme.js style) */
-      var origFetch = window.fetch;
-      window.fetch = function (url, opts) {
-        if (typeof url === 'string' && url.includes('/cart/add')) {
-          if (opts && opts.body) {
-            var props = collectProperties();
-            try {
-              var body = typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body;
-              if (body && typeof body === 'object') {
-                body.properties = Object.assign({}, body.properties || {}, props);
-                opts = Object.assign({}, opts, { body: JSON.stringify(body) });
-              }
-            } catch (err) { /* non-JSON body, skip */ }
-          }
+        var addons = collectLinkedAddons();
+        if (!addons.length) {
+          injectProperties(productForm);
+          return;
         }
-        return origFetch.apply(window, [url, opts]);
+        /* Linked add-ons selected: take over the submit so the main product and
+           its add-on variants go in together (or not at all). */
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (moAddInFlight) return;
+        moAddInFlight = true;
+        clearCartError();
+        injectProperties(productForm);
+        var main = window.MaddOptionsCart ? window.MaddOptionsCart.readForm(productForm) : null;
+        if (!main || !main.id) {
+          moAddInFlight = false;
+          showCartError(addonErrorMessage('product variant not found'));
+          return;
+        }
+        var props = collectProperties();
+        Object.keys(props).forEach(function (k) { main.properties[k] = props[k]; });
+        var submitter = e.submitter;
+        addWithLinkedAddons(main, addons).then(function (result) {
+          moAddInFlight = false;
+          if (!result.ok) { showCartError(result.message); return; }
+          refreshCartUi();
+          var wantsCheckout = submitter && (submitter.name === 'checkout' || submitter.getAttribute('name') === 'checkout');
+          window.location.href = cartRoot() + (wantsCheckout ? 'checkout' : 'cart');
+        });
+      }, true);
+    }
+
+    /* AJAX add-to-cart (fetch): merge properties, and add linked variants in the same request. */
+    var origFetch = window.fetch;
+    function isCartAddUrl(u) {
+      return typeof u === 'string' && /\/cart\/add(\.js)?(\?|$)/.test(u);
+    }
+    window.fetch = function (url, opts) {
+      var reqUrl = typeof url === 'string' ? url : (url && url.url) || '';
+      if (!isCartAddUrl(reqUrl) || !productForm) return origFetch.apply(window, arguments);
+      var self = this;
+      var args = arguments;
+      var bodyPromise;
+      if (opts && opts.body !== undefined && opts.body !== null) {
+        bodyPromise = Promise.resolve(opts.body);
+      } else if (typeof Request !== 'undefined' && url instanceof Request) {
+        bodyPromise = url.clone().text().catch(function () { return null; });
+      } else {
+        bodyPromise = Promise.resolve(null);
+      }
+      return bodyPromise.then(function (body) {
+        var cart = window.MaddOptionsCart;
+        var parsed = cart ? cart.parseAddBody(body) : null;
+        var props = collectProperties();
+        var addons = collectLinkedAddons();
+
+        if (!addons.length) {
+          /* Nothing linked: keep the theme's own request, only adding the option properties. */
+          if (!parsed || (!parsed.id && !(parsed.items && parsed.items.length))) return origFetch.apply(self, args);
+          if (parsed.items && parsed.items.length) {
+            parsed.items[0].properties = Object.assign({}, parsed.items[0].properties || {}, props);
+            var mergedItems = { items: parsed.items };
+            return origFetch.call(self, reqUrl, Object.assign({}, opts || {}, { body: JSON.stringify(mergedItems), headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' } }));
+          }
+          var single = { id: parsed.id, quantity: parsed.quantity, properties: Object.assign({}, parsed.properties, props) };
+          if (parsed.selling_plan) single.selling_plan = parsed.selling_plan;
+          if (!single.id && productForm) single.id = (productForm.querySelector('[name="id"]') || {}).value;
+          return origFetch.call(self, reqUrl, Object.assign({}, opts || {}, { method: 'POST', body: JSON.stringify(single), headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' } }));
+        }
+
+        if (!validate()) {
+          showValidationError();
+          return jsonErrorResponse('Please complete the required options.');
+        }
+        clearCartError();
+        var main;
+        if (parsed && parsed.items && parsed.items.length) {
+          main = { id: parsed.items[0].id, quantity: parsed.items[0].quantity, properties: parsed.items[0].properties || {}, selling_plan: parsed.items[0].selling_plan };
+        } else if (parsed) {
+          main = { id: parsed.id, quantity: parsed.quantity, properties: parsed.properties, selling_plan: parsed.selling_plan };
+        } else {
+          main = { id: '', quantity: 1, properties: {} };
+        }
+        if (!main.id && productForm) main = Object.assign(cart ? cart.readForm(productForm) : main, { });
+        main.properties = Object.assign({}, main.properties || {}, props);
+        return addWithLinkedAddons(main, addons).then(function (result) {
+          if (!result.ok) {
+            showCartError(result.message);
+            return jsonErrorResponse(result.message);
+          }
+          return result.response;
+        });
+      });
+    };
+
+    /* AJAX add-to-cart (XMLHttpRequest, older themes): only intercept when linked add-ons are selected. */
+    function finishXhr(xhr, status, text) {
+      Object.defineProperty(xhr, 'status', { configurable: true, get: function () { return status; } });
+      Object.defineProperty(xhr, 'readyState', { configurable: true, get: function () { return 4; } });
+      Object.defineProperty(xhr, 'responseText', { configurable: true, get: function () { return text; } });
+      Object.defineProperty(xhr, 'response', { configurable: true, get: function () { return xhr.responseType === 'json' ? JSON.parse(text) : text; } });
+      if (typeof xhr.onreadystatechange === 'function') xhr.onreadystatechange();
+      xhr.dispatchEvent(new Event('readystatechange'));
+      if (status >= 400) xhr.dispatchEvent(new Event('error'));
+      else xhr.dispatchEvent(new Event('load'));
+      xhr.dispatchEvent(new Event('loadend'));
+    }
+
+    if (window.XMLHttpRequest && !window.XMLHttpRequest.prototype.__moPatched) {
+      var XHR = window.XMLHttpRequest;
+      var origOpen = XHR.prototype.open;
+      var origSend = XHR.prototype.send;
+      XHR.prototype.open = function (method, url) {
+        this.__moUrl = typeof url === 'string' ? url : String(url || '');
+        return origOpen.apply(this, arguments);
       };
+      XHR.prototype.send = function (body) {
+        var xhr = this;
+        if (!productForm || !isCartAddUrl(xhr.__moUrl || '')) return origSend.apply(xhr, arguments);
+        var addons = collectLinkedAddons();
+        var cart = window.MaddOptionsCart;
+        if (!addons.length || !cart) {
+          if (!addons.length) {
+            /* keep existing behaviour for XHR themes: properties are injected on submit */
+            return origSend.apply(xhr, arguments);
+          }
+          return origSend.apply(xhr, arguments);
+        }
+        if (!validate()) {
+          showValidationError();
+          var invalid = JSON.stringify({ status: 422, message: 'Cart Error', description: 'Please complete the required options.' });
+          setTimeout(function () { finishXhr(xhr, 422, invalid); }, 0);
+          return;
+        }
+        var parsed = cart.parseAddBody(body);
+        var main = parsed.items && parsed.items.length
+          ? { id: parsed.items[0].id, quantity: parsed.items[0].quantity, properties: parsed.items[0].properties || {} }
+          : { id: parsed.id, quantity: parsed.quantity, properties: parsed.properties, selling_plan: parsed.selling_plan };
+        if (!main.id) main = cart.readForm(productForm);
+        main.properties = Object.assign({}, main.properties || {}, collectProperties());
+        clearCartError();
+        addWithLinkedAddons(main, addons).then(function (result) {
+          var status = result.ok ? 200 : 422;
+          var text = result.ok ? JSON.stringify(result.data) : JSON.stringify({ status: 422, message: 'Cart Error', description: result.message });
+          if (!result.ok) showCartError(result.message);
+          finishXhr(xhr, status, text);
+        });
+      };
+      XHR.prototype.__moPatched = true;
     }
   }
 
@@ -988,6 +1342,11 @@
       return;
     }
 
+    var fields = Array.isArray(data.optionSet.fields) ? data.optionSet.fields : [];
+    return resolveUnresolvedLinks(fields).then(function () { return data; });
+  })
+  .then(function (data) {
+    if (!data || !data.ok || !data.optionSet) return;
     var fields = Array.isArray(data.optionSet.fields) ? data.optionSet.fields : [];
     if (!fields.length) {
       rootEl.innerHTML = '<div class="mo-loading">No option fields found.</div>';
