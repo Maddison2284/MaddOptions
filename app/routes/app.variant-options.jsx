@@ -17,6 +17,7 @@ import {
 } from "@shopify/polaris";
 import prisma from "../db.server";
 import { requireAdmin } from "../auth.server";
+import { withEmbeddedParams } from "../utils/embedded";
 
 export async function loader({ request }) {
   await requireAdmin(request);
@@ -45,7 +46,7 @@ function VariantTable({ product, onBack, copied, onCopy }) {
   const fetcher = useFetcher();
 
   useEffect(() => {
-    fetcher.load(`/api/variant-lookup?productId=${encodeURIComponent(product.id)}`);
+    fetcher.load(withEmbeddedParams(`/api/variant-lookup?productId=${encodeURIComponent(product.id)}`));
   }, [product.id]);
 
   const variants = fetcher.data?.variants || [];
@@ -98,7 +99,7 @@ function VariantLookup() {
 
   function searchProducts() {
     if (query.trim()) {
-      fetcher.load(`/api/product-search?q=${encodeURIComponent(query)}&type=product`);
+      fetcher.load(withEmbeddedParams(`/api/product-search?q=${encodeURIComponent(query)}&type=product`));
     }
   }
 

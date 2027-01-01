@@ -7,6 +7,7 @@ await build({
     "tests/gdpr-webhooks.test.mjs",
     "tests/addon-pricing.test.mjs",
     "tests/app-proxy-scope.test.mjs",
+    "tests/dev-mode.test.mjs",
   ],
   bundle: true,
   platform: "node",

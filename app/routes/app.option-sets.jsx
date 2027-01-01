@@ -3,6 +3,7 @@ import { Form, useLoaderData, useLocation, useNavigation, redirect, useFetcher }
 import { Page, Layout, Modal, Text } from "@shopify/polaris";
 import prisma from "../db.server";
 import { requireAdmin } from "../auth.server";
+import { useHasResourcePicker, withEmbeddedParams } from "../utils/embedded";
 import { SWATCH_CLIP_PATHS, isClippedShape, swatchBorderRadius, swatchDim } from "../utils/swatchShape";
 import {
   collectLinkedVariantIds,
@@ -531,7 +532,7 @@ function ImagePickerModal({ open, onClose, onPick }) {
 
   useEffect(() => {
     if (open && !prevOpen.current) {
-      fetcher.load("/api/shopify-files");
+      fetcher.load(withEmbeddedParams("/api/shopify-files"));
       setUploadError("");
     }
     prevOpen.current = open;
@@ -544,7 +545,7 @@ function ImagePickerModal({ open, onClose, onPick }) {
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const res = await fetch("/api/upload", { method: "POST", body: formData });
+      const res = await fetch(withEmbeddedParams("/api/upload"), { method: "POST", body: formData });
       let data;
       try { data = await res.json(); } catch { throw new Error(`Server error (HTTP ${res.status})`); }
       if (!data.ok) {
@@ -1421,13 +1422,10 @@ export default function OptionSetsPage() {
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [expandedOptionId, setExpandedOptionId] = useState(null);
   const [productIdInput, setProductIdInput] = useState("");
-  const [hasResourcePicker, setHasResourcePicker] = useState(false);
+  const hasResourcePicker = useHasResourcePicker();
   const [uploadingMap, setUploadingMap] = useState({});
   const fieldCardCtxRef = useRef({});
 
-  useEffect(() => {
-    setHasResourcePicker(typeof window !== "undefined" && typeof window.shopify?.resourcePicker === "function");
-  }, []);
 
   // Pick one of the merchant's own variants to charge as an add-on.
   // target: { optionId, choiceId } for a choice, or { optionId, field: true } for a field-level link.
@@ -1814,7 +1812,7 @@ export default function OptionSetsPage() {
       const formData = new FormData();
       formData.append("file", file);
 
-      const res = await fetch("/api/upload", {
+      const res = await fetch(withEmbeddedParams("/api/upload"), {
         method: "POST",
         body: formData,
       });
@@ -2839,7 +2837,7 @@ export default function OptionSetsPage() {
                           fd.append("intent", "assignProduct");
                           fd.append("optionSetId", editingId);
                           fd.append("shopifyProductId", product.id);
-                          await fetch("/app/option-sets", { method: "POST", body: fd });
+                          await fetch(withEmbeddedParams("/app/option-sets"), { method: "POST", body: fd });
                         }
                         window.location.reload();
                       }}

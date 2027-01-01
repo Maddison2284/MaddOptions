@@ -13,6 +13,7 @@ import {
 } from "@shopify/polaris";
 import prisma from "../db.server";
 import { requireAdmin } from "../auth.server";
+import { withEmbeddedParams } from "../utils/embedded";
 
 export async function loader({ request }) {
   await requireAdmin(request);
@@ -168,7 +169,7 @@ function AssignmentPicker({ selected, onChange }) {
     if (!query.trim()) { setResults([]); return; }
     setSearching(true);
     try {
-      const r = await fetch(`/api/product-search?q=${encodeURIComponent(query)}&type=${type}`);
+      const r = await fetch(withEmbeddedParams(`/api/product-search?q=${encodeURIComponent(query)}&type=${type}`));
       const data = await r.json();
       setResults(data.items || []);
     } catch { setResults([]); }

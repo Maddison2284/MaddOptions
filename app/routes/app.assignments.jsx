@@ -18,6 +18,7 @@ import {
 } from "@shopify/polaris";
 import prisma from "../db.server";
 import { requireAdmin } from "../auth.server";
+import { useHasResourcePicker, withEmbeddedParams } from "../utils/embedded";
 
 export async function loader({ request }) {
   await requireAdmin(request);
@@ -74,7 +75,7 @@ function SearchPicker({ type, value, onPick, placeholder }) {
   const wrapRef = useRef(null);
 
   const search = useCallback((q, t) => {
-    fetcher.load(`/api/product-search?q=${encodeURIComponent(q)}&type=${t}`);
+    fetcher.load(withEmbeddedParams(`/api/product-search?q=${encodeURIComponent(q)}&type=${t}`));
   }, []);
 
   useEffect(() => {
@@ -168,11 +169,7 @@ function NewAssignmentPanel({ optionSets, onClose, onSaved }) {
   const [optionSetId, setOptionSetId] = useState(String(optionSets[0]?.id || ""));
   const [assignmentType, setAssignmentType] = useState("product");
   const [picked, setPicked] = useState(null);
-  const [hasResourcePicker, setHasResourcePicker] = useState(false);
-
-  useEffect(() => {
-    setHasResourcePicker(typeof window !== "undefined" && typeof window.shopify?.resourcePicker === "function");
-  }, []);
+  const hasResourcePicker = useHasResourcePicker();
 
   useEffect(() => {
     if (fetcher.data?.ok) { onSaved(); onClose(); }

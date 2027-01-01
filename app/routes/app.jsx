@@ -1,4 +1,5 @@
-import { Outlet, useLoaderData, useRouteError, useLocation } from "react-router";
+import { useEffect } from "react";
+import { Outlet, useLoaderData, useRouteError, useLocation, Link } from "react-router";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import { AppProvider as PolarisProvider } from "@shopify/polaris";
 import enPolaris from "@shopify/polaris/locales/en.json";
@@ -6,6 +7,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import { isDevMode } from "../auth.server";
 import polarisStyles from "@shopify/polaris/build/esm/styles.css?url";
+import { installEmbeddedLinkParams } from "../utils/embedded";
 
 export function links() {
   return [{ rel: "stylesheet", href: polarisStyles }];
@@ -91,10 +93,10 @@ const NAV_GROUPS = [
   },
 ];
 
-function SidebarLink({ href, label, icon, active }) {
+function SidebarLink({ href, label, icon, active, search }) {
   return (
-    <a
-      href={href}
+    <Link
+      to={{ pathname: href, search }}
       style={{
         display: "flex",
         alignItems: "center",
@@ -115,11 +117,11 @@ function SidebarLink({ href, label, icon, active }) {
         {ICONS[icon]}
       </span>
       {label}
-    </a>
+    </Link>
   );
 }
 
-function DevSidebar({ pathname }) {
+function DevSidebar({ pathname, search }) {
   return (
     <>
       <style>{`
@@ -230,6 +232,7 @@ function DevSidebar({ pathname }) {
                     label={item.label}
                     icon={item.icon}
                     active={active}
+                    search={search}
                   />
                 );
               })}
@@ -264,7 +267,7 @@ function DevSidebar({ pathname }) {
 }
 
 function DevLayout() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   return (
     <PolarisProvider i18n={enPolaris}>
       <div
@@ -275,7 +278,7 @@ function DevLayout() {
           fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
         }}
       >
-        <DevSidebar pathname={pathname} />
+        <DevSidebar pathname={pathname} search={search} />
         <div
           style={{
             marginLeft: "240px",
@@ -296,6 +299,10 @@ function DevLayout() {
 
 export default function AppLayout() {
   const { apiKey, devMode } = useLoaderData();
+
+  useEffect(() => {
+    installEmbeddedLinkParams();
+  }, []);
 
   if (devMode) {
     return <DevLayout />;
