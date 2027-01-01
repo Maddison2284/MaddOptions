@@ -15,6 +15,7 @@ await build({
     "tests/upload-finalize.test.mjs",
     "tests/storefront-fixes.test.mjs",
     "tests/billing.test.mjs",
+    "tests/billing-http.test.mjs",
   ],
   bundle: true,
   platform: "node",
