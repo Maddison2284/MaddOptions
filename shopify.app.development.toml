@@ -46,5 +46,5 @@ redirect_urls = [
 
 [app_proxy]
 url = "https://example.com/apps/maddoptions"
-subpath = "maddoptions"
+subpath = "maddoptions-dev"
 prefix = "apps"

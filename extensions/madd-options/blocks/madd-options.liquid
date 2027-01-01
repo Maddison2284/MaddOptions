@@ -1,7 +1,8 @@
 {% liquid
-  assign source          = block.settings.source | default: 'auto_product_assignment'
-  assign option_set_id   = block.settings.option_set_id | strip
+  assign source            = block.settings.source | default: 'auto_product_assignment'
+  assign option_set_id     = block.settings.option_set_id | strip
   assign option_set_handle = block.settings.option_set_handle | strip
+  assign proxy_path        = block.settings.proxy_path | strip | default: '/apps/maddoptions'
 %}
 
 <div
@@ -12,6 +13,7 @@
   data-source="{{ source }}"
   data-option-set-id="{{ option_set_id }}"
   data-option-set-handle="{{ option_set_handle | escape }}"
+  data-proxy-path="{{ proxy_path | escape }}"
   {{ block.shopify_attributes }}
 >
   <div class="mo-loading">Loading options…</div>
@@ -227,7 +229,7 @@
   }
 </style>
 
-<script src="{{ 'madd-options-cart.js' | asset_url }}"><\/script>
+<script src="{{ 'madd-options-cart.js' | asset_url }}" defer></script>
 <script>
 (function () {
   var blockId  = '{{ block.id }}';
@@ -238,6 +240,8 @@
   var source           = rootEl.dataset.source || 'auto_product_assignment';
   var optionSetId      = rootEl.dataset.optionSetId || '';
   var optionSetHandle  = rootEl.dataset.optionSetHandle || '';
+  var rawProxyPath     = (rootEl.dataset.proxyPath || '/apps/maddoptions').trim();
+  var proxyPath        = (rawProxyPath ? (rawProxyPath.charAt(0) === '/' ? rawProxyPath : '/' + rawProxyPath) : '/apps/maddoptions').replace(/\/+$/, '');
   var uploadConfig     = null; /* set after fetch, used by wireUp */
 
   var params = new URLSearchParams({ source: source });
@@ -1324,7 +1328,7 @@
   }
 
   /* ── main fetch ───────────────────────────────────────────── */
-  fetch('/apps/maddoptions?' + params.toString(), {
+  fetch(proxyPath + '?' + params.toString(), {
     method: 'GET',
     headers: { 'Accept': 'application/json' }
   })
@@ -1407,6 +1411,13 @@
       "id": "option_set_handle",
       "label": "Option set handle / name",
       "info": "Only used when source is set to Manual option set handle."
+    },
+    {
+      "type": "text",
+      "id": "proxy_path",
+      "label": "App proxy path",
+      "default": "/apps/maddoptions",
+      "info": "Leave as /apps/maddoptions unless this store uses a custom app proxy subpath (for example /apps/maddoptions-dev)."
     }
   ]
 }

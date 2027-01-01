@@ -1849,7 +1849,7 @@ export default function OptionSetsPage() {
     updateOptionField, toggleRequired, updateOptionConfig,
     updateChoice, deleteChoice, addChoice,
     setPickerTarget, uploadChoiceImage, variantOptions,
-    uploadingMap,
+    uploadingMap, hasResourcePicker, pickLinkedVariant, clearLinkedVariant,
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1860,7 +1860,7 @@ export default function OptionSetsPage() {
       updateOptionField, toggleRequired, updateOptionConfig,
       updateChoice, deleteChoice, addChoice,
       setPickerTarget, uploadChoiceImage, variantOptions,
-      uploadingMap,
+      uploadingMap, hasResourcePicker, pickLinkedVariant, clearLinkedVariant,
     } = fieldCardCtxRef.current;
 
     const expanded = expandedOptionId === option.id;

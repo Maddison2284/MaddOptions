@@ -106,9 +106,18 @@ async function findOptionSet({ source, productId, optionSetId, optionSetHandle }
     return null;
   }
 
+  const rawProductId = String(productId).trim();
+  const numericId = rawProductId.replace(/\D/g, "");
+  const candidateIds = Array.from(
+    new Set([
+      rawProductId,
+      ...(numericId ? [numericId, `gid://shopify/Product/${numericId}`] : []),
+    ]),
+  );
+
   const assignment = await prisma.productOptionSet.findFirst({
     where: {
-      shopifyProductId: String(productId),
+      shopifyProductId: { in: candidateIds },
     },
     include: {
       optionSet: {
@@ -247,7 +256,13 @@ export async function loader({ request }) {
         accentTextColor: themeData.accentTextColor || "#ffffff",
         cornerRadius:    themeData.cornerRadius    || "rounded",
       },
-      upload: shop ? { shop, token: uploadToken, endpoint: "/apps/maddoptions/upload" } : null,
+      upload: shop
+        ? {
+            shop,
+            token: uploadToken,
+            endpoint: `${(url.searchParams.get("path_prefix") || "/apps/maddoptions").replace(/\/+$/, "") || "/apps/maddoptions"}/upload`,
+          }
+        : null,
       settings: {
         conditionalLogic: parseJson(advancedSetting?.valueJson, {}).conditionalLogic !== false,
       },

@@ -8,6 +8,7 @@ await build({
     "tests/addon-pricing.test.mjs",
     "tests/app-proxy-scope.test.mjs",
     "tests/dev-mode.test.mjs",
+    "tests/storefront-block.test.mjs",
   ],
   bundle: true,
   platform: "node",
