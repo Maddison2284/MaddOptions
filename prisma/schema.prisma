@@ -7,6 +7,23 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model SizeChart {
+  id          Int      @id @default(autoincrement())
+  /// myshopify domain of the store that owns this chart (null = legacy row not yet attributed)
+  shop        String?
+  title       String
+  units       String   @default("cm")
+  showBoth    Boolean  @default(false)
+  columnsJson String   @default("[]")
+  rowsJson    String   @default("[]")
+  productIds  String   @default("[]")
+  note        String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([shop])
+}
+
 model Session {
   id                  String   @id
   shop                String
@@ -29,12 +46,16 @@ model Session {
 
 model OptionSet {
   id          Int                @id @default(autoincrement())
+  /// myshopify domain of the store that owns this option set (null = legacy row not yet attributed)
+  shop        String?
   name        String
   status      String             @default("active")
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
   fields      OptionField[]
   assignments ProductOptionSet[]
+
+  @@index([shop])
 }
 
 model OptionField {
@@ -77,29 +98,43 @@ model OptionChoice {
 
 model ProductOptionSet {
   id               Int       @id @default(autoincrement())
-  shopifyProductId String    @unique
+  /// myshopify domain of the store that owns this assignment (null = legacy row not yet attributed)
+  shop             String?
+  shopifyProductId String
   optionSetId      Int
+  assignmentType   String    @default("product")
+  displayTitle     String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   optionSet        OptionSet @relation(fields: [optionSetId], references: [id], onDelete: Cascade)
+
+  @@unique([shop, shopifyProductId])
 }
 model AppSetting {
   id        Int      @id @default(autoincrement())
-  key       String   @unique
+  /// myshopify domain of the store that owns this setting; GLOBAL_SHOP ("__global__") for app-wide settings
+  shop      String?
+  key       String
   valueJson String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@unique([shop, key])
 }
 
 model TranslationLocale {
   id        Int                @id @default(autoincrement())
-  code      String             @unique
+  /// myshopify domain of the store that owns this locale (null = legacy row not yet attributed)
+  shop      String?
+  code      String
   label     String
   isDefault Boolean            @default(false)
   enabled   Boolean            @default(true)
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
   entries   TranslationEntry[]
+
+  @@unique([shop, code])
 }
 
 model TranslationEntry {

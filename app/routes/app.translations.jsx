@@ -1,7 +1,23 @@
 import { useMemo, useState } from "react";
 import { Form, useLoaderData } from "react-router";
+import {
+  Page,
+  Layout,
+  Card,
+  Text,
+  Button,
+  Banner,
+  BlockStack,
+  InlineStack,
+  InlineGrid,
+  Select,
+  TextField,
+  Box,
+  Divider,
+  Badge,
+} from "@shopify/polaris";
 import prisma from "../db.server";
-import { authenticate } from "../shopify.server";
+import { requireAdmin } from "../auth.server";
 
 const DEFAULT_TRANSLATION_KEYS = [
   { namespace: "general", key: "customize_product", label: "Customize product" },
@@ -16,52 +32,13 @@ const DEFAULT_TRANSLATION_KEYS = [
   { namespace: "messages", key: "uploaded", label: "Uploaded" },
 ];
 
-function shellCard() {
-  return {
-    background: "#fff",
-    border: "1px solid #e5e7eb",
-    borderRadius: "22px",
-    padding: "20px",
-  };
-}
-
-function inputStyle() {
-  return {
-    width: "100%",
-    padding: "10px 12px",
-    borderRadius: "12px",
-    border: "1px solid #d1d5db",
-    background: "#fff",
-    boxSizing: "border-box",
-  };
-}
-
-function buttonStyle(primary = false) {
-  return {
-    padding: "10px 14px",
-    borderRadius: "12px",
-    border: primary ? "none" : "1px solid #d1d5db",
-    background: primary ? "#111827" : "#fff",
-    color: primary ? "#fff" : "#111827",
-    fontWeight: 800,
-    cursor: "pointer",
-  };
-}
-
 function parseJson(v, fallback) {
-  try {
-    return v ? JSON.parse(v) : fallback;
-  } catch {
-    return fallback;
-  }
+  try { return v ? JSON.parse(v) : fallback; } catch { return fallback; }
 }
 
 export async function loader({ request }) {
-  await authenticate.admin(request);
-
-  const planSetting = await prisma.appSetting.findUnique({
-    where: { key: "pricing.plan" },
-  });
+  await requireAdmin(request);
+  const planSetting = await prisma.appSetting.findUnique({ where: { key: "pricing.plan" } });
 
   let locales = await prisma.translationLocale.findMany({
     include: { entries: true },
@@ -70,14 +47,8 @@ export async function loader({ request }) {
 
   if (locales.length === 0) {
     await prisma.translationLocale.create({
-      data: {
-        code: "en",
-        label: "English",
-        isDefault: true,
-        enabled: true,
-      },
+      data: { code: "en", label: "English", isDefault: true, enabled: true },
     });
-
     locales = await prisma.translationLocale.findMany({
       include: { entries: true },
       orderBy: [{ isDefault: "desc" }, { label: "asc" }],
@@ -92,85 +63,48 @@ export async function loader({ request }) {
 }
 
 export async function action({ request }) {
-  await authenticate.admin(request);
+  await requireAdmin(request);
   const formData = await request.formData();
   const intent = String(formData.get("intent") || "");
 
   if (intent === "addLocale") {
     const code = String(formData.get("code") || "").trim().toLowerCase();
     const label = String(formData.get("label") || "").trim();
-
     if (!code || !label) return { ok: false };
-
     await prisma.translationLocale.upsert({
       where: { code },
       update: { label, enabled: true },
-      create: {
-        code,
-        label,
-        enabled: true,
-      },
+      create: { code, label, enabled: true },
     });
-
     return { ok: true };
   }
 
   if (intent === "setDefault") {
     const localeId = Number(formData.get("localeId"));
     if (!localeId) return { ok: false };
-
-    await prisma.translationLocale.updateMany({
-      data: { isDefault: false },
-    });
-
-    await prisma.translationLocale.update({
-      where: { id: localeId },
-      data: { isDefault: true },
-    });
-
+    await prisma.translationLocale.updateMany({ data: { isDefault: false } });
+    await prisma.translationLocale.update({ where: { id: localeId }, data: { isDefault: true } });
     return { ok: true };
   }
 
   if (intent === "toggleLocale") {
     const localeId = Number(formData.get("localeId"));
     const enabled = String(formData.get("enabled")) === "true";
-
-    await prisma.translationLocale.update({
-      where: { id: localeId },
-      data: { enabled },
-    });
-
+    await prisma.translationLocale.update({ where: { id: localeId }, data: { enabled } });
     return { ok: true };
   }
 
   if (intent === "saveTranslations") {
     const localeId = Number(formData.get("localeId"));
-    const entriesJson = String(formData.get("entriesJson") || "[]");
-    const entries = parseJson(entriesJson, []);
-
+    const entries = parseJson(String(formData.get("entriesJson") || "[]"), []);
     if (!localeId) return { ok: false };
-
     for (const entry of entries) {
       await prisma.translationEntry.upsert({
-        where: {
-          localeId_namespace_key: {
-            localeId,
-            namespace: entry.namespace,
-            key: entry.key,
-          },
-        },
-        update: {
-          value: entry.value,
-        },
-        create: {
-          localeId,
-          namespace: entry.namespace,
-          key: entry.key,
-          value: entry.value,
-        },
+        where: { localeId_namespace_key: { localeId, namespace: entry.namespace, key: entry.key } },
+        update: { value: entry.value },
+        create: { localeId, namespace: entry.namespace, key: entry.key, value: entry.value },
       });
     }
-
     return { ok: true };
   }
 
@@ -184,45 +118,37 @@ export default function TranslationsPage() {
   const [newLabel, setNewLabel] = useState("");
 
   const selectedLocale = useMemo(
-    () => locales.find((locale) => locale.code === selectedCode) || locales[0],
+    () => locales.find((l) => l.code === selectedCode) || locales[0],
     [locales, selectedCode],
   );
 
   const entryMap = useMemo(() => {
     const map = {};
-    (selectedLocale?.entries || []).forEach((entry) => {
-      map[`${entry.namespace}.${entry.key}`] = entry.value;
-    });
+    (selectedLocale?.entries || []).forEach((e) => { map[`${e.namespace}.${e.key}`] = e.value; });
     return map;
   }, [selectedLocale]);
 
   const [draftValues, setDraftValues] = useState(() => {
     const base = {};
     translationKeys.forEach((item) => {
-      base[`${item.namespace}.${item.key}`] =
-        entryMap[`${item.namespace}.${item.key}`] || item.label;
+      base[`${item.namespace}.${item.key}`] = entryMap[`${item.namespace}.${item.key}`] || item.label;
     });
     return base;
   });
 
   function refreshDrafts(nextLocale) {
     const map = {};
-    (nextLocale?.entries || []).forEach((entry) => {
-      map[`${entry.namespace}.${entry.key}`] = entry.value;
-    });
-
+    (nextLocale?.entries || []).forEach((e) => { map[`${e.namespace}.${e.key}`] = e.value; });
     const base = {};
     translationKeys.forEach((item) => {
-      base[`${item.namespace}.${item.key}`] =
-        map[`${item.namespace}.${item.key}`] || item.label;
+      base[`${item.namespace}.${item.key}`] = map[`${item.namespace}.${item.key}`] || item.label;
     });
     setDraftValues(base);
   }
 
   function onChangeLocale(code) {
     setSelectedCode(code);
-    const found = locales.find((locale) => locale.code === code);
-    refreshDrafts(found);
+    refreshDrafts(locales.find((l) => l.code === code));
   }
 
   const savePayload = translationKeys.map((item) => ({
@@ -234,172 +160,174 @@ export default function TranslationsPage() {
   const isFree = currentPlan === "free";
 
   return (
-    <div>
-      <div style={{ ...shellCard(), marginBottom: "20px" }}>
-        <div style={{ display: "inline-flex", padding: "6px 10px", borderRadius: "999px", background: "#eef2ff", color: "#3730a3", fontSize: "12px", fontWeight: 800, marginBottom: "12px" }}>
-          Translations
-        </div>
-        <h1 style={{ margin: 0, fontSize: "34px", fontWeight: 900, color: "#111827" }}>Translations</h1>
-        <p style={{ color: "#6b7280", marginTop: "10px", lineHeight: 1.6 }}>
-          Manage translation strings for storefront labels, buttons, helper text, and customer-facing messages.
-        </p>
-      </div>
+    <Page
+      title="Translations"
+      subtitle="Manage storefront labels, buttons, and customer-facing messages for each locale."
+    >
+      <Layout>
+        <Layout.Section>
+          <BlockStack gap="500">
 
-      {isFree ? (
-        <div style={{ ...shellCard(), marginBottom: "20px", display: "flex", alignItems: "center", gap: "12px", borderColor: "#fcd34d", background: "#fffbeb" }}>
-          <div style={{ fontSize: "22px" }}>⚠️</div>
-          <div style={{ color: "#111827", fontWeight: 600 }}>
-            Translations are not available on the Free plan. Upgrade to Unlimited to use this feature.
-          </div>
-        </div>
-      ) : null}
+            {isFree && (
+              <Banner tone="warning" title="Translations require Unlimited plan">
+                <Text as="p">Upgrade to Unlimited to customise language translations for your storefront.</Text>
+              </Banner>
+            )}
 
-      <div style={{ display: "flex", alignItems: "center", gap: "14px", marginBottom: "20px", flexWrap: "wrap" }}>
-        <div style={{ fontWeight: 700 }}>{selectedLocale?.label || "English"}</div>
-        {selectedLocale?.isDefault ? (
-          <div style={{ display: "inline-flex", padding: "6px 10px", borderRadius: "999px", background: "#f3f4f6", color: "#4b5563", fontSize: "12px", fontWeight: 800 }}>
-            Default
-          </div>
-        ) : null}
-
-        <div style={{ fontSize: "18px", opacity: 0.7 }}>→</div>
-
-        <select
-          value={selectedCode}
-          onChange={(e) => onChangeLocale(e.target.value)}
-          style={{ ...inputStyle(), width: "220px" }}
-        >
-          {locales.map((locale) => (
-            <option key={locale.id} value={locale.code}>
-              {locale.label} ({locale.code})
-            </option>
-          ))}
-        </select>
-
-        <Form method="post">
-          <input type="hidden" name="intent" value="setDefault" />
-          <input type="hidden" name="localeId" value={selectedLocale?.id || ""} />
-          <button type="submit" style={buttonStyle(false)} disabled={!selectedLocale}>
-            Set default
-          </button>
-        </Form>
-
-        <Form method="post">
-          <input type="hidden" name="intent" value="toggleLocale" />
-          <input type="hidden" name="localeId" value={selectedLocale?.id || ""} />
-          <input type="hidden" name="enabled" value={selectedLocale?.enabled ? "false" : "true"} />
-          <button type="submit" style={buttonStyle(false)} disabled={!selectedLocale}>
-            {selectedLocale?.enabled ? "Disable locale" : "Enable locale"}
-          </button>
-        </Form>
-      </div>
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 360px", gap: "18px", alignItems: "start" }}>
-        <div style={{ ...shellCard(), opacity: isFree ? 0.55 : 1 }}>
-          <div style={{ textAlign: "center", padding: "40px 20px 24px" }}>
-            <div style={{ fontSize: "72px", lineHeight: 1 }}>🌐</div>
-            <div style={{ fontSize: "28px", fontWeight: 900, color: "#111827", marginTop: "12px" }}>
-              Translate and manage your option set
-            </div>
-            <div style={{ color: "#6b7280", marginTop: "8px" }}>
-              Manage languages and tailor custom content for each locale.
-            </div>
-          </div>
-
-          <Form method="post">
-            <input type="hidden" name="intent" value="saveTranslations" />
-            <input type="hidden" name="localeId" value={selectedLocale?.id || ""} />
-            <input type="hidden" name="entriesJson" value={JSON.stringify(savePayload)} />
-
-            <div style={{ display: "grid", gap: "12px" }}>
-              {translationKeys.map((item) => {
-                const composite = `${item.namespace}.${item.key}`;
-                return (
-                  <div key={composite} style={{ border: "1px solid #e5e7eb", borderRadius: "14px", padding: "14px" }}>
-                    <div style={{ fontSize: "12px", fontWeight: 800, color: "#6b7280", marginBottom: "8px" }}>
-                      {item.namespace.toUpperCase()}
-                    </div>
-                    <div style={{ fontWeight: 800, color: "#111827", marginBottom: "8px" }}>{item.label}</div>
-                    <input
-                      style={inputStyle()}
-                      value={draftValues[composite] || ""}
-                      onChange={(e) =>
-                        setDraftValues((prev) => ({
-                          ...prev,
-                          [composite]: e.target.value,
-                        }))
-                      }
-                      disabled={isFree}
+            {/* Locale controls */}
+            <Card>
+              <BlockStack gap="400">
+                <Text variant="headingMd" as="h2">Active locale</Text>
+                <InlineStack gap="300" blockAlign="end" wrap>
+                  <div style={{ minWidth: 220 }}>
+                    <Select
+                      label="Select locale"
+                      labelHidden
+                      options={locales.map((l) => ({ label: `${l.label} (${l.code})`, value: l.code }))}
+                      value={selectedCode}
+                      onChange={onChangeLocale}
                     />
                   </div>
-                );
-              })}
-            </div>
+                  {selectedLocale?.isDefault && <Badge tone="info">Default</Badge>}
+                  {selectedLocale && !selectedLocale.isDefault && (
+                    <Form method="post">
+                      <input type="hidden" name="intent" value="setDefault" />
+                      <input type="hidden" name="localeId" value={selectedLocale.id} />
+                      <Button submit size="slim">Set as default</Button>
+                    </Form>
+                  )}
+                  {selectedLocale && (
+                    <Form method="post">
+                      <input type="hidden" name="intent" value="toggleLocale" />
+                      <input type="hidden" name="localeId" value={selectedLocale.id} />
+                      <input type="hidden" name="enabled" value={selectedLocale.enabled ? "false" : "true"} />
+                      <Button submit size="slim" tone={selectedLocale.enabled ? "critical" : undefined}>
+                        {selectedLocale.enabled ? "Disable locale" : "Enable locale"}
+                      </Button>
+                    </Form>
+                  )}
+                </InlineStack>
+              </BlockStack>
+            </Card>
 
-            <div style={{ marginTop: "18px", display: "flex", gap: "10px", justifyContent: "center" }}>
-              <button
-                type="button"
-                style={buttonStyle(false)}
-                onClick={() => refreshDrafts(selectedLocale)}
-                disabled={isFree}
-              >
-                Reload
-              </button>
-              <button type="submit" style={buttonStyle(true)} disabled={isFree}>
-                Save translations
-              </button>
-            </div>
-          </Form>
-        </div>
+            <InlineGrid columns={{ xs: 1, md: "2fr 1fr" }} gap="400">
 
-        <div style={shellCard()}>
-          <div style={{ fontSize: "18px", fontWeight: 900, color: "#111827", marginBottom: "14px" }}>Add language</div>
-          <Form method="post">
-            <input type="hidden" name="intent" value="addLocale" />
-            <div style={{ display: "grid", gap: "12px" }}>
-              <div>
-                <div style={{ fontWeight: 800, marginBottom: "6px" }}>Language name</div>
-                <input
-                  name="label"
-                  value={newLabel}
-                  onChange={(e) => setNewLabel(e.target.value)}
-                  style={inputStyle()}
-                  placeholder="Spanish"
-                  disabled={isFree}
-                />
+              {/* Translation editor */}
+              <div style={{ opacity: isFree ? 0.55 : 1 }}>
+                <Card>
+                  <BlockStack gap="400">
+                    <BlockStack gap="100" inlineAlign="center">
+                      <Text variant="heading2xl">🌐</Text>
+                      <Text variant="headingLg" fontWeight="bold" alignment="center">
+                        Translate and manage your option set
+                      </Text>
+                      <Text variant="bodySm" tone="subdued" alignment="center">
+                        Manage languages and tailor custom content for each locale.
+                      </Text>
+                    </BlockStack>
+
+                    <Form method="post">
+                      <input type="hidden" name="intent" value="saveTranslations" />
+                      <input type="hidden" name="localeId" value={selectedLocale?.id || ""} />
+                      <input type="hidden" name="entriesJson" value={JSON.stringify(savePayload)} />
+
+                      <BlockStack gap="300">
+                        {translationKeys.map((item) => {
+                          const composite = `${item.namespace}.${item.key}`;
+                          return (
+                            <Box key={composite} padding="300" borderWidth="025" borderColor="border" borderRadius="200">
+                              <BlockStack gap="200">
+                                <Text variant="bodySm" fontWeight="semibold" tone="subdued">
+                                  {item.namespace.toUpperCase()}
+                                </Text>
+                                <Text variant="bodyMd" fontWeight="semibold">{item.label}</Text>
+                                <TextField
+                                  label={item.label}
+                                  labelHidden
+                                  value={draftValues[composite] || ""}
+                                  onChange={(v) => setDraftValues((prev) => ({ ...prev, [composite]: v }))}
+                                  disabled={isFree}
+                                  autoComplete="off"
+                                />
+                              </BlockStack>
+                            </Box>
+                          );
+                        })}
+
+                        <InlineStack gap="200" align="center">
+                          <Button type="button" onClick={() => refreshDrafts(selectedLocale)} disabled={isFree}>
+                            Reload
+                          </Button>
+                          <Button submit variant="primary" disabled={isFree}>
+                            Save translations
+                          </Button>
+                        </InlineStack>
+                      </BlockStack>
+                    </Form>
+                  </BlockStack>
+                </Card>
               </div>
-              <div>
-                <div style={{ fontWeight: 800, marginBottom: "6px" }}>Language code</div>
-                <input
-                  name="code"
-                  value={newCode}
-                  onChange={(e) => setNewCode(e.target.value)}
-                  style={inputStyle()}
-                  placeholder="es"
-                  disabled={isFree}
-                />
-              </div>
-              <button type="submit" style={buttonStyle(true)} disabled={isFree}>
-                Add language
-              </button>
-            </div>
-          </Form>
 
-          <div style={{ marginTop: "20px" }}>
-            <div style={{ fontSize: "18px", fontWeight: 900, color: "#111827", marginBottom: "12px" }}>Available locales</div>
-            <div style={{ display: "grid", gap: "10px" }}>
-              {locales.map((locale) => (
-                <div key={locale.id} style={{ border: "1px solid #e5e7eb", borderRadius: "14px", padding: "12px" }}>
-                  <div style={{ fontWeight: 800 }}>{locale.label}</div>
-                  <div style={{ color: "#6b7280", fontSize: "13px", marginTop: "4px" }}>
-                    {locale.code} • {locale.isDefault ? "Default" : "Secondary"} • {locale.enabled ? "Enabled" : "Disabled"}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+              {/* Sidebar: Add language + locale list */}
+              <BlockStack gap="400">
+                <Card>
+                  <BlockStack gap="300">
+                    <Text variant="headingMd" as="h2">Add language</Text>
+                    <Form method="post">
+                      <input type="hidden" name="intent" value="addLocale" />
+                      <BlockStack gap="300">
+                        <TextField
+                          label="Language name"
+                          name="label"
+                          value={newLabel}
+                          onChange={setNewLabel}
+                          placeholder="Spanish"
+                          disabled={isFree}
+                          autoComplete="off"
+                        />
+                        <TextField
+                          label="Language code"
+                          name="code"
+                          value={newCode}
+                          onChange={setNewCode}
+                          placeholder="es"
+                          disabled={isFree}
+                          autoComplete="off"
+                        />
+                        <Button submit variant="primary" disabled={isFree} fullWidth>
+                          Add language
+                        </Button>
+                      </BlockStack>
+                    </Form>
+                  </BlockStack>
+                </Card>
+
+                <Card>
+                  <BlockStack gap="300">
+                    <Text variant="headingMd" as="h2">Available locales</Text>
+                    <BlockStack gap="0">
+                      {locales.map((locale, i) => (
+                        <Box key={locale.id}>
+                          {i > 0 && <Divider />}
+                          <Box paddingBlock="300">
+                            <BlockStack gap="050">
+                              <Text variant="bodyMd" fontWeight="semibold">{locale.label}</Text>
+                              <Text variant="bodySm" tone="subdued">
+                                {locale.code} · {locale.isDefault ? "Default" : "Secondary"} · {locale.enabled ? "Enabled" : "Disabled"}
+                              </Text>
+                            </BlockStack>
+                          </Box>
+                        </Box>
+                      ))}
+                    </BlockStack>
+                  </BlockStack>
+                </Card>
+              </BlockStack>
+
+            </InlineGrid>
+          </BlockStack>
+        </Layout.Section>
+      </Layout>
+    </Page>
   );
 }

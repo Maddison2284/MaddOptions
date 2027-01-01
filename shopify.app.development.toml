@@ -1,6 +1,8 @@
-client_id = "609278136eb7513858da1379e6d055fb"
-name = "MaddOptions"
-application_url = ""
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "ebb0c2832635193d193c98fecb42d07f"
+name = "MaddOptions Dev"
+application_url = "https://example.com"
 embedded = true
 
 [build]
@@ -10,23 +12,39 @@ include_config_on_deploy = true
 [webhooks]
 api_version = "2026-04"
 
-[[webhooks.subscriptions]]
-topics = ["app/scopes_update"]
-uri = "/webhooks/app/scopes_update"
+  [[webhooks.subscriptions]]
+  topics = [ "app/scopes_update" ]
+  uri = "/webhooks/app/scopes_update"
 
-[[webhooks.subscriptions]]
-topics = ["app/uninstalled"]
-uri = "/webhooks/app/uninstalled"
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "/webhooks/app/uninstalled"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/data_request" ]
+  uri = "/webhooks/customers/data_request"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/redact" ]
+  uri = "/webhooks/customers/redact"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "shop/redact" ]
+  uri = "/webhooks/shop/redact"
 
 [access_scopes]
-scopes = "write_metaobject_definitions,write_metaobjects,write_products"
-optional_scopes = []
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
+scopes = "read_products,read_orders,read_files,write_files,write_app_proxy"
+optional_scopes = [ ]
 use_legacy_install_flow = false
 
 [auth]
-redirect_urls = []
+redirect_urls = [
+  "https://example.com/auth/callback",
+  "https://example.com/api/auth/callback"
+]
 
 [app_proxy]
-url = ""
-subpath = "maddoptions"
+url = "https://example.com/apps/maddoptions"
+subpath = "maddoptions-dev"
 prefix = "apps"

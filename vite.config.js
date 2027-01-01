@@ -13,34 +13,33 @@ if (
 
 const appUrl = process.env.SHOPIFY_APP_URL || "http://localhost";
 const host = new URL(appUrl).hostname;
-const port = Number(process.env.PORT || 3000);
+const port = Number(process.env.PORT || 5000);
 
-// 🔥 FIX: REMOVE STATIC PORT CONFLICT
-const hmrConfig =
-  host === "localhost"
-    ? {
-        protocol: "ws",
-        host: "localhost",
-      }
-    : {
-        protocol: "wss",
-        host,
-        clientPort: 443,
-      };
+const replitDomain = process.env.REPLIT_DEV_DOMAIN;
+const hmrConfig = replitDomain
+  ? {
+      protocol: "wss",
+      host: replitDomain,
+      clientPort: 443,
+    }
+  : host === "localhost"
+  ? {
+      protocol: "ws",
+      host: "localhost",
+    }
+  : {
+      protocol: "wss",
+      host,
+      clientPort: 443,
+    };
 
 export default defineConfig({
-  plugins: [reactRouter(), tsconfigPaths()],
+  plugins: [reactRouter(), tsconfigPaths({ ignoreConfigErrors: true })],
   server: {
-    host: "127.0.0.1",
+    host: "0.0.0.0",
     port,
     strictPort: true,
-    allowedHosts: [
-      host,
-      ".trycloudflare.com",
-      "app.maddoptions.com",
-      "localhost",
-      "127.0.0.1",
-    ],
+    allowedHosts: true,
     cors: {
       preflightContinue: true,
     },

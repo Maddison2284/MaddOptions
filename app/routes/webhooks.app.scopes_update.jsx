@@ -1,10 +1,12 @@
 import { authenticate } from "../shopify.server";
-import db from "../db.server";
 
 export const action = async ({ request }) => {
   const { payload, session, topic, shop } = await authenticate.webhook(request);
 
   console.log(`Received ${topic} webhook for ${shop}`);
+
+  const { default: db } = await import("../db.server.js");
+
   const current = payload.current;
 
   if (session) {

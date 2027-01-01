@@ -6,6 +6,16 @@ import {
 } from "@shopify/shopify-app-react-router/server";
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import prisma from "./db.server";
+import { setCurrentShop } from "./shop-context.server.js";
+
+import {
+  BILLING_CONFIG,
+  BILLING_PLANS,
+  EARLY_BIRD_LIMIT,
+  TRIAL_DAYS,
+} from "./billing.server.js";
+
+export { BILLING_PLANS, EARLY_BIRD_LIMIT, TRIAL_DAYS };
 
 const shopify = shopifyApp({
   apiKey: process.env.SHOPIFY_API_KEY,
@@ -16,6 +26,7 @@ const shopify = shopifyApp({
   authPathPrefix: "/auth",
   sessionStorage: new PrismaSessionStorage(prisma),
   distribution: AppDistribution.AppStore,
+  billing: BILLING_CONFIG,
   future: {
     expiringOfflineAccessTokens: true,
   },
@@ -27,7 +38,27 @@ const shopify = shopifyApp({
 export default shopify;
 export const apiVersion = ApiVersion.October25;
 export const addDocumentResponseHeaders = shopify.addDocumentResponseHeaders;
-export const authenticate = shopify.authenticate;
+// Wrap authentication so the authenticated shop is recorded in the current
+// request's shop context (db.server.js scopes store-owned data to it).
+function recordShop(result, fallbackShop) {
+  const shop = result?.session?.shop || result?.shop || fallbackShop;
+  if (shop) setCurrentShop(shop);
+  return result;
+}
+
+export const authenticate = {
+  ...shopify.authenticate,
+  admin: async (request) => recordShop(await shopify.authenticate.admin(request)),
+  public: {
+    ...shopify.authenticate.public,
+    appProxy: async (request) =>
+      recordShop(
+        await shopify.authenticate.public.appProxy(request),
+        new URL(request.url).searchParams.get("shop"),
+      ),
+  },
+  webhook: async (request) => recordShop(await shopify.authenticate.webhook(request)),
+};
 export const unauthenticated = shopify.unauthenticated;
 export const login = shopify.login;
 export const registerWebhooks = shopify.registerWebhooks;
