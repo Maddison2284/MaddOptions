@@ -7,6 +7,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { createTestWebSocket } from "./websocket.mjs";
 
 const liquid = fs.readFileSync(path.resolve("extensions/madd-options/blocks/madd-options.liquid"), "utf8");
 const cartAsset = fs.readFileSync(path.resolve("extensions/madd-options/assets/madd-options-cart.js"), "utf8");
@@ -269,7 +270,7 @@ test("storefront keeps sold-out choices unselectable and preserves cart rejectio
           await wait(50);
         }
       }
-      ws = new WebSocket(page.webSocketDebuggerUrl);
+      ws = createTestWebSocket(page.webSocketDebuggerUrl);
       await new Promise((resolve, reject) => {
         ws.addEventListener("open", resolve, { once: true });
         ws.addEventListener("error", reject, { once: true });
