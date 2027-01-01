@@ -150,6 +150,14 @@ function permanentFileUrl(file) {
   return "";
 }
 
+/* node(id:) returns the Node interface, which only has id; File fields need inline fragments. */
+const NODE_FILE_FIELDS = `
+  id
+  ... on File { alt fileStatus preview { image { url } } }
+  ... on MediaImage { image { url } }
+  ... on GenericFile { url }
+`;
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function adminGraphql(apiUrl, headers, query, variables) {
@@ -221,7 +229,7 @@ async function shopifyUpload(accessToken, shop, file, options = {}) {
     if (attempt >= pollAttempts) break;
     await sleep(pollDelayMs);
     const pollJson = await adminGraphql(apiUrl, headers, `query MaddOptionsFileStatus($id: ID!) {
-      node(id: $id) { ${FILE_FIELDS} }
+      node(id: $id) { ${NODE_FILE_FIELDS} }
     }`, { id: created.id });
     if (pollJson?.data?.node) current = { ...current, ...pollJson.data.node };
   }

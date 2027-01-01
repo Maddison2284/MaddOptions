@@ -39,6 +39,52 @@ async function seed() {
   await prisma.session.create({ data: { id: "offline_" + SHOP, shop: SHOP, state: "", isOnline: false, accessToken: "test-token" } });
 }
 
+
+/*
+ * Shopify's node(id:) field returns the Node interface, which only defines id.
+ * Selecting File fields (alt, fileStatus, preview) directly on it is rejected with
+ * "Field 'alt' doesn't exist on type 'Node'", so they must sit in "... on File"
+ * (or a concrete file type) inline fragments. The mocked fetch can't run Shopify's
+ * validator, so check the selection shape here.
+ */
+function assertValidNodeSelection(query) {
+  const start = query.indexOf("node(id: $id)");
+  assert.ok(start >= 0, "poll query selects node(id: $id)");
+  const open = query.indexOf("{", start);
+  let depth = 0, end = open;
+  for (let i = open; i < query.length; i++) {
+    if (query[i] === "{") depth++;
+    if (query[i] === "}") { depth--; if (depth === 0) { end = i; break; } }
+  }
+  const selection = query.slice(open + 1, end);
+  // Remove inline fragments (with their nested selections) to leave fields selected directly on Node.
+  let direct = "";
+  let i = 0;
+  while (i < selection.length) {
+    if (selection.startsWith("...", i)) {
+      const fragOpen = selection.indexOf("{", i);
+      let d = 0, j = fragOpen;
+      for (; j < selection.length; j++) {
+        if (selection[j] === "{") d++;
+        if (selection[j] === "}") { d--; if (d === 0) break; }
+      }
+      i = j + 1;
+      continue;
+    }
+    direct += selection[i++];
+  }
+  // Drop nested selections of direct fields.
+  let flat = "", d = 0;
+  for (const ch of direct) {
+    if (ch === "{") { d++; continue; }
+    if (ch === "}") { d--; continue; }
+    if (d === 0) flat += ch;
+  }
+  for (const f of flat.split(/\s+/).filter(Boolean)) {
+    assert.equal(f, "id", "field '" + f + "' selected directly on Node; Node only has 'id'");
+  }
+}
+
 // Other test files clear every option set in the shared scratch DB, and node runs
 // test files in parallel, so reseed right before each test that reads fixtures.
 before(seed);
@@ -115,6 +161,7 @@ test("upload finalizes with fileCreate and polls until READY, returning the perm
       return Response.json({ data: { fileCreate: { files: [{ id: "gid://shopify/MediaImage/9", fileStatus: "UPLOADED" }], userErrors: [] } } });
     }
     if (body.query.includes("MaddOptionsFileStatus")) {
+      assertValidNodeSelection(body.query);
       polls++;
       calls.push("poll");
       if (polls < 2) return Response.json({ data: { node: { id: "gid://shopify/MediaImage/9", fileStatus: "PROCESSING" } } });
@@ -147,6 +194,7 @@ test("upload reports an error instead of a temporary URL when processing fails",
     if (body.query.includes("fileCreate")) {
       return Response.json({ data: { fileCreate: { files: [{ id: "gid://shopify/GenericFile/3", fileStatus: "PROCESSING" }], userErrors: [] } } });
     }
+    assertValidNodeSelection(body.query);
     return Response.json({ data: { node: { id: "gid://shopify/GenericFile/3", fileStatus: "FAILED" } } });
   };
   try {
