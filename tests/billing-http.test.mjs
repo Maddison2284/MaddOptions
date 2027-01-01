@@ -163,3 +163,48 @@ test("pricing action logs unexpected errors", async () => {
   const source = fs.readFileSync(path.join(root, "app/routes/app.pricing.jsx"), "utf8");
   assert.match(source, /console\.error\("\[MaddOptions pricing\] action failed"/);
 });
+
+// Behind Replit's proxy the app sees http://<host> (TLS ends at the proxy), while
+// the embedded admin's browser sends Origin: https://maddoptions.com. React
+// Router's CSRF check compares full origins, so without allowedActionOrigins
+// every admin action POST was rejected with 400 "Unexpected Server Error".
+async function postWithOrigin(path, origin, fields, { auth = token() } = {}) {
+  const headers = { "user-agent": UA, "content-type": "application/x-www-form-urlencoded" };
+  if (origin) headers.origin = origin;
+  if (auth) headers.authorization = "Bearer " + auth;
+  const res = await fetch(base + path, {
+    method: "POST", headers, body: new URLSearchParams(fields),
+  });
+  return { res, body: await res.text() };
+}
+
+for (const origin of ["https://maddoptions.com", "https://madd-options.replit.app"]) {
+  test("admin action POST from the app's own https origin is not rejected as CSRF: " + origin, async () => {
+    const { res, body } = await postWithOrigin("/app/pricing.data?embedded=1", origin, { intent: "setCycle", cycle: "annually" });
+    assert.equal(res.status, 200, body + "\n" + serverLog);
+    assert.doesNotMatch(body, /SanitizedError|Unexpected Server Error/);
+
+    const upgrade = await postWithOrigin("/app/pricing.data?embedded=1", origin, {
+      intent: "subscribe", tier: "pro", earlyBird: "false", cycle: "monthly",
+    });
+    assert.equal(upgrade.res.status, 401, upgrade.body + "\n" + serverLog);
+    assert.equal(upgrade.res.headers.get("x-shopify-api-request-failure-reauthorize-url"), CONFIRMATION);
+  });
+}
+
+test("other admin action routes accept the app's own https origin", async () => {
+  for (const path of ["/app/option-sets.data?embedded=1", "/app/settings.data?embedded=1", "/app/assignments.data?embedded=1"]) {
+    const { res, body } = await postWithOrigin(path, "https://maddoptions.com", { intent: "noop" });
+    assert.notEqual(res.status, 400, path + " " + body);
+    assert.doesNotMatch(body, /Unexpected Server Error/, path);
+  }
+});
+
+test("CSRF protection still rejects action POSTs from foreign origins", async () => {
+  for (const origin of ["https://evil.example", "https://maddoptions.com.evil.example", "https://admin.shopify.com"]) {
+    const { res, body } = await postWithOrigin("/app/pricing.data?embedded=1", origin, { intent: "setCycle", cycle: "monthly" });
+    assert.equal(res.status, 400, origin + " " + body);
+    const row = await db.appSetting.findUnique({ where: { shop_key: { shop: SHOP, key: "pricing.cycle" } } });
+    assert.equal(JSON.parse(row.valueJson).cycle, "annually", "foreign-origin POST must not run the action");
+  }
+});
