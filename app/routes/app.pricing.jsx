@@ -94,10 +94,47 @@ export async function loader({ request }) {
   return { currentPlan, currentCycle, devMode: false, activeSubscription: appSubscriptions?.[0] || null, earlyBirdCount, earlyBirdAvailable, earlyBirdLimit: EARLY_BIRD_LIMIT, trialDays: TRIAL_DAYS };
 }
 
-export async function action({ request }) {
+export async function action(args) {
+  try {
+    return await pricingAction(args);
+  } catch (error) {
+    if (error instanceof Response) {
+      // Shopify signals embedded redirects (the billing confirmation page) and
+      // session-token reauth by throwing a Response, e.g. 401 with the
+      // X-Shopify-API-Request-Failure-Reauthorize-Url header that App Bridge
+      // reads. With root middleware enabled, React Router turns a thrown
+      // non-redirect Response into a route error and drops its headers, so
+      // return it unchanged instead.
+      return error;
+    }
+    console.error("[MaddOptions pricing] action failed", error);
+    throw error;
+  }
+}
+
+// Single-fetch responses only carry Set-Cookie from loader/action responses
+// unless the route's headers function forwards them. Shopify's embedded
+// billing redirect is a 401 Response carrying the App Bridge reauthorize
+// header, so forward the action/error headers here.
+export function headers({ loaderHeaders, actionHeaders, errorHeaders, parentHeaders }) {
+  const headers = new Headers(parentHeaders);
+  for (const source of [loaderHeaders, actionHeaders, errorHeaders]) {
+    if (!source) continue;
+    for (const [k, v] of source.entries()) {
+      if (k.toLowerCase() === "set-cookie") headers.append(k, v);
+      else headers.set(k, v);
+    }
+  }
+  return headers;
+}
+
+async function pricingAction({ request }) {
   const dev = isDevMode(request);
   if (dev) {
     setCurrentShop("dev-preview.myshopify.com");
+  } else {
+    // Authenticate before touching the database so queries are scoped to this shop.
+    await authenticate.admin(request);
   }
   const formData = await request.formData();
   const intent = String(formData.get("intent") || "");
