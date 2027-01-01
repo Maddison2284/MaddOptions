@@ -1,5 +1,7 @@
 import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
+import { setCurrentShop } from "../shop-context.server.js";
+import { getVerifiedAppProxyShop } from "../utils/app-proxy-signature.server.js";
 import { generateUploadToken } from "./apps.maddoptions.upload";
 import {
   applyLinkedVariantPricing,
@@ -136,9 +138,51 @@ async function findOptionSet({ source, productId, optionSetId, optionSetHandle }
   return assignment?.optionSet || null;
 }
 
+function logError(error) {
+  if (error instanceof Response) {
+    return { status: error.status, statusText: error.statusText };
+  }
+  return error;
+}
+
+function markLinksUnavailable(normalized) {
+  if (!normalized) return;
+  applyLinkedVariantPricing(normalized, {});
+  const unavailable = (link) => link ? { id: link.id, resolved: true, available: false } : null;
+  for (const field of normalized.fields || []) {
+    field.linkedVariant = unavailable(field.linkedVariant);
+    for (const choice of field.choices || []) {
+      choice.linkedVariant = unavailable(choice.linkedVariant);
+    }
+  }
+}
+
 export async function loader({ request }) {
+  const shopParam = new URL(request.url).searchParams.get("shop") || "";
   try {
-    const { admin } = await authenticate.public.appProxy(request);
+    let admin;
+    let degraded = false;
+    try {
+      ({ admin } = await authenticate.public.appProxy(request));
+    } catch (error) {
+      if (!(error instanceof Response) || error.status < 500) throw error;
+      console.error(
+        "[MaddOptions app proxy] Authentication failed with server error (offline session lookup or refresh may have failed)",
+        { shop: shopParam, status: error.status },
+        logError(error),
+      );
+      const verifiedShop = getVerifiedAppProxyShop(request);
+      if (!verifiedShop) {
+        console.error("[MaddOptions app proxy] Fallback denied: app proxy signature could not be verified", { shop: shopParam });
+        return jsonResponse(
+          { ok: false, error: "Unauthorized app proxy request", optionSet: null },
+          401,
+        );
+      }
+      setCurrentShop(verifiedShop);
+      admin = null;
+      degraded = true;
+    }
 
     const url = new URL(request.url);
     const source = url.searchParams.get("source") || "auto_product_assignment";
@@ -169,7 +213,7 @@ export async function loader({ request }) {
     const themeData = parseJson(themeSetting?.valueJson, {});
 
     const shop = new URL(request.url).searchParams.get("shop") || "";
-    const uploadToken = shop ? generateUploadToken(shop) : "";
+    const uploadToken = shop && !degraded ? generateUploadToken(shop) : "";
 
     /* find best matching size chart for this product */
     let sizeChart = null;
@@ -240,13 +284,18 @@ export async function loader({ request }) {
     // storefront shows the linked variant's real price from the Admin API.
     const normalizedOptionSet = normalizeOptionSet(optionSet);
     if (normalizedOptionSet) {
-      const linkedIds = collectLinkedVariantIds(optionSet);
-      const variantMap = await fetchLinkedVariants(admin, linkedIds);
-      applyLinkedVariantPricing(normalizedOptionSet, variantMap);
+      if (degraded) {
+        markLinksUnavailable(normalizedOptionSet);
+      } else {
+        const linkedIds = collectLinkedVariantIds(optionSet);
+        const variantMap = await fetchLinkedVariants(admin, linkedIds);
+        applyLinkedVariantPricing(normalizedOptionSet, variantMap);
+      }
     }
 
     return jsonResponse({
       ok: true,
+      ...(degraded ? { degraded: true } : {}),
       source,
       productId: productId || null,
       optionSet: normalizedOptionSet,
@@ -256,7 +305,7 @@ export async function loader({ request }) {
         accentTextColor: themeData.accentTextColor || "#ffffff",
         cornerRadius:    themeData.cornerRadius    || "rounded",
       },
-      upload: shop
+      upload: shop && !degraded
         ? {
             shop,
             token: uploadToken,
@@ -269,6 +318,7 @@ export async function loader({ request }) {
     });
   } catch (error) {
     const status = error instanceof Response ? error.status : 500;
+    console.error("[MaddOptions app proxy] Loader failed", { shop: shopParam, status }, logError(error));
 
     return jsonResponse(
       {

@@ -227,6 +227,8 @@
     padding: 8px 12px; background: #fef9c3; border: 1px solid #fde047;
     border-radius: 8px; font-size: 12px; color: #854d0e; margin-bottom: 14px;
   }
+  .mo-sold-out, .mo-sold-out * { cursor: not-allowed !important; }
+  .mo-sold-out { opacity: .5; }
 </style>
 
 <script src="{{ 'madd-options-cart.js' | asset_url }}" defer></script>
@@ -296,6 +298,18 @@
   }
   function linkAttrs(id) { return id ? ' data-linked-variant="' + esc(id) + '"' : ''; }
   function choiceLinkAttrs(c) { return linkAttrs(choiceLinkedId(c)); }
+  function choiceUnavailable(c) {
+    return !!(choiceLinkedId(c) && c.linkedVariant &&
+      (c.linkedVariant.available === false || c.linkedVariant.missing));
+  }
+  function soldOutAttrs(c) {
+    return choiceUnavailable(c) ? ' disabled aria-disabled="true" data-mo-sold-out' : '';
+  }
+  function swatchSoldOutAttrs(c) {
+    return choiceUnavailable(c) ? ' aria-disabled="true" tabindex="-1" data-mo-sold-out' : '';
+  }
+  function soldOutClass(c) { return choiceUnavailable(c) ? ' mo-sold-out' : ''; }
+  function soldOutSuffix(c) { return choiceUnavailable(c) ? ' (Sold out)' : ''; }
 
   /* Fallback when the app proxy could not look up variant prices (linkedVariant.resolved === false):
      read the real price from the storefront's /variants/{id}.js endpoint. */
@@ -426,14 +440,14 @@
         } else if (tag === 'select') {
           var opts = Array.from(el.options);
           var match = opts.find(function (o) { return o.value === val || o.text.split(' ')[0] === val; });
-          if (match) el.value = match.value;
+          if (match && !match.disabled) el.value = match.value;
         }
       });
 
       /* radio */
       rootEl.querySelectorAll('input[type="radio"][data-mo-label]').forEach(function (el) {
         if (el.dataset.moLabel === label && (el.dataset.choiceLabel === val || el.value === val)) {
-          el.checked = true;
+          el.checked = !el.disabled;
         }
       });
 
@@ -442,7 +456,7 @@
       rootEl.querySelectorAll('input[type="checkbox"][data-mo-label]').forEach(function (el) {
         if (el.dataset.moLabel !== label || el.closest('.mo-toggle-wrap')) return;
         var cv = el.dataset.choiceLabel || el.value;
-        el.checked = valParts.some(function (v) { return v === cv || v.startsWith(cv); });
+        el.checked = !el.disabled && valParts.some(function (v) { return v === cv || v.startsWith(cv); });
       });
 
       /* toggle */
@@ -472,7 +486,9 @@
     var req   = field.isRequired;
     var help  = field.helpText ? '<div class="mo-help">' + esc(field.helpText) + '</div>' : '';
     var price = fieldPrice(field) ? '<span class="mo-price-tag">' + fmtPrice(fieldPrice(field)) + '</span>' : '';
-    var labelHtml = '<label class="mo-label" for="' + id + '">' + esc(label) + (req ? '<span class="mo-required">*</span>' : '') + price + '</label>';
+    var fieldUnavailable = !!(fieldLinkedId(field) && field.linkedVariant &&
+      (field.linkedVariant.available === false || field.linkedVariant.missing));
+    var labelHtml = '<label class="mo-label" for="' + id + '">' + esc(label) + (req ? '<span class="mo-required">*</span>' : '') + price + (fieldUnavailable ? ' (Sold out)' : '') + '</label>';
     var errHtml   = '<div class="mo-field-error" data-field-error="' + esc(field.id) + '">This field is required.</div>';
     var inner;
 
@@ -506,7 +522,7 @@
       var opts = '<option value="">— Choose —</option>';
       (field.choices || []).forEach(function (c) {
         var priceStr = choicePrice(c) ? ' ' + fmtPrice(choicePrice(c)) : '';
-        opts += '<option value="' + esc(c.value || c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + '>' + esc(c.label) + priceStr + '</option>';
+        opts += '<option value="' + esc(c.value || c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + soldOutAttrs(c) + (choiceUnavailable(c) ? ' class="mo-sold-out"' : '') + '>' + esc(c.label) + priceStr + soldOutSuffix(c) + '</option>';
       });
       inner = '<select id="' + id + '" class="mo-select" style="border-radius:var(--mo-radius,8px)" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '"' + (req ? ' required' : '') + '>' + opts + '</select>';
     }
@@ -526,10 +542,10 @@
       var rows = (field.choices || []).map(function (c) {
         var cid = uid();
         var priceStr = choicePrice(c) ? '<span class="mo-price-tag">' + fmtPrice(choicePrice(c)) + '</span>' : '';
-        return '<label class="mo-choice-row" for="' + cid + '">'
-          + '<input type="radio" id="' + cid + '" name="mo-r-' + field.id + '" value="' + esc(c.value || c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + ' data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-choice-label="' + esc(c.label) + '"' + (req ? ' required' : '') + '>'
+        return '<label class="mo-choice-row' + soldOutClass(c) + '" for="' + cid + '">'
+          + '<input type="radio" id="' + cid + '" name="mo-r-' + field.id + '" value="' + esc(c.value || c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + soldOutAttrs(c) + ' data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-choice-label="' + esc(c.label) + '"' + (req ? ' required' : '') + '>'
           + '<div class="mo-custom-radio"><div class="mo-dot"></div></div>'
-          + '<span class="mo-choice-label">' + esc(c.label) + priceStr + '</span>'
+          + '<span class="mo-choice-label">' + esc(c.label) + priceStr + soldOutSuffix(c) + '</span>'
           + '</label>';
       }).join('');
       inner = '<div class="mo-choices">' + rows + '</div>';
@@ -539,10 +555,10 @@
       var rows2 = (field.choices || []).map(function (c) {
         var cid = uid();
         var priceStr = choicePrice(c) ? '<span class="mo-price-tag">' + fmtPrice(choicePrice(c)) + '</span>' : '';
-        return '<label class="mo-choice-row" for="' + cid + '">'
-          + '<input type="checkbox" id="' + cid + '" value="' + esc(c.value || c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + ' data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-choice-label="' + esc(c.label) + '">'
+        return '<label class="mo-choice-row' + soldOutClass(c) + '" for="' + cid + '">'
+          + '<input type="checkbox" id="' + cid + '" value="' + esc(c.value || c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + soldOutAttrs(c) + ' data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-choice-label="' + esc(c.label) + '">'
           + '<div class="mo-custom-check"><svg class="mo-check-svg" width="11" height="9" viewBox="0 0 11 9" fill="none"><path d="M1 4.5L4 7.5L10 1" stroke="var(--mo-accent-text,#fff)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>'
-          + '<span class="mo-choice-label">' + esc(c.label) + priceStr + '</span>'
+          + '<span class="mo-choice-label">' + esc(c.label) + priceStr + soldOutSuffix(c) + '</span>'
           + '</label>';
       }).join('');
       var minNote = (field.minSelect || field.maxSelect) ? '<div class="mo-help" style="margin-top:6px">Choose ' + (field.minSelect || 1) + (field.maxSelect ? '–' + field.maxSelect : '+') + '</div>' : '';
@@ -552,9 +568,9 @@
     else if (type === 'color' || type === 'color_swatch') {
       var swatches = (field.choices || []).map(function (c) {
         var priceStr = choicePrice(c) ? '<div class="mo-swatch-label">' + fmtPrice(choicePrice(c)) + '</div>' : '';
-        return '<div class="mo-swatch-item" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + ' title="' + esc(c.label) + '">'
+        return '<div class="mo-swatch-item' + soldOutClass(c) + '" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + swatchSoldOutAttrs(c) + ' title="' + esc(c.label) + soldOutSuffix(c) + '">'
           + '<div class="mo-color-swatch" style="background:' + esc(c.colorHex || '#cccccc') + '"></div>'
-          + '<div class="mo-swatch-label">' + esc(c.label) + '</div>'
+          + '<div class="mo-swatch-label">' + esc(c.label) + soldOutSuffix(c) + '</div>'
           + priceStr
           + '</div>';
       }).join('');
@@ -567,9 +583,9 @@
           ? '<img src="' + esc(c.imageUrl) + '" alt="' + esc(c.label) + '" style="width:100%;height:100%;object-fit:cover">'
           : '<span style="font-size:11px;color:#9ca3af;">' + esc(c.label.slice(0,2).toUpperCase()) + '</span>';
         var priceStr = choicePrice(c) ? '<div class="mo-swatch-label">' + fmtPrice(choicePrice(c)) + '</div>' : '';
-        return '<div class="mo-swatch-item" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + ' title="' + esc(c.label) + '">'
+        return '<div class="mo-swatch-item' + soldOutClass(c) + '" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + swatchSoldOutAttrs(c) + ' title="' + esc(c.label) + soldOutSuffix(c) + '">'
           + '<div class="mo-img-swatch">' + imgContent + '</div>'
-          + '<div class="mo-swatch-label">' + esc(c.label) + '</div>'
+          + '<div class="mo-swatch-label">' + esc(c.label) + soldOutSuffix(c) + '</div>'
           + priceStr
           + '</div>';
       }).join('');
@@ -604,10 +620,10 @@
     else if (type === 'bundle' || type === 'inline_button') {
       var btns = (field.choices || []).map(function (c) {
         var priceStr = choicePrice(c) ? ' <span class="mo-price-tag">' + fmtPrice(choicePrice(c)) + '</span>' : '';
-        return '<button type="button" class="mo-btn-choice"'
+        return '<button type="button" class="mo-btn-choice' + soldOutClass(c) + '"'
           + ' data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '"'
-          + ' data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + '>'
-          + esc(c.label) + priceStr
+          + ' data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + soldOutAttrs(c) + '>'
+          + esc(c.label) + priceStr + soldOutSuffix(c)
           + '</button>';
       }).join('');
       inner = '<div class="mo-btn-group">' + btns + '</div>';
@@ -617,7 +633,7 @@
       inner = '<input id="' + id + '" class="mo-input" type="text" style="border-radius:var(--mo-radius,8px)" placeholder="' + esc(field.placeholder || '') + '" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '"' + (req ? ' required' : '') + '>';
     }
 
-    var fieldLink = fieldLinkedId(field) ? ' data-field-linked-variant="' + esc(fieldLinkedId(field)) + '" data-field-price="' + fieldPrice(field) + '"' : '';
+    var fieldLink = fieldLinkedId(field) ? ' data-field-linked-variant="' + esc(fieldLinkedId(field)) + '" data-field-price="' + fieldPrice(field) + '"' + (fieldUnavailable ? ' data-field-sold-out' : '') : '';
     return '<div class="mo-field" data-field-wrap="' + esc(field.id) + '" data-mo-field-label="' + esc(label) + '"' + fieldLink + '>' + labelHtml + help + inner + errHtml + '</div>';
   }
 
@@ -751,7 +767,11 @@
     var addons = [];
     function add(el, label) {
       var id = moNumId(el.dataset.linkedVariant);
-      if (id) addons.push({ id: id, label: label || '' });
+      if (id) {
+        var addon = { id: id, label: label || '' };
+        if (el.hasAttribute('data-mo-sold-out')) addon.unavailable = true;
+        addons.push(addon);
+      }
     }
     rootEl.querySelectorAll('input[type="radio"]:checked[data-linked-variant], input[type="checkbox"]:checked[data-linked-variant]').forEach(function (el) {
       if (moIsHiddenWrap(el)) return;
@@ -769,7 +789,9 @@
     rootEl.querySelectorAll('[data-field-linked-variant]').forEach(function (wrap) {
       if (wrap.classList.contains('mo-cond-hidden')) return;
       if (!wrapHasValue(wrap)) return;
-      addons.push({ id: moNumId(wrap.dataset.fieldLinkedVariant), label: wrap.dataset.moFieldLabel || '' });
+      var fieldAddon = { id: moNumId(wrap.dataset.fieldLinkedVariant), label: wrap.dataset.moFieldLabel || '' };
+      if (wrap.hasAttribute('data-field-sold-out')) fieldAddon.unavailable = true;
+      addons.push(fieldAddon);
     });
     return addons;
   }
@@ -933,6 +955,7 @@
     rootEl.querySelectorAll('.mo-swatches').forEach(function (group) {
       group.querySelectorAll('.mo-swatch-item').forEach(function (item) {
         item.addEventListener('click', function () {
+          if (item.hasAttribute('data-mo-sold-out')) return;
           var isColor = item.querySelector('.mo-color-swatch');
           var selector = isColor ? '.mo-color-swatch' : '.mo-img-swatch';
           group.querySelectorAll('.mo-swatch-item').forEach(function (s) {
@@ -953,6 +976,7 @@
     rootEl.querySelectorAll('.mo-btn-group').forEach(function (group) {
       group.querySelectorAll('.mo-btn-choice').forEach(function (btn) {
         btn.addEventListener('click', function () {
+          if (btn.hasAttribute('data-mo-sold-out')) return;
           group.querySelectorAll('.mo-btn-choice').forEach(function (b) {
             b.classList.remove('selected');
             b.removeAttribute('data-selected-price');
@@ -1095,6 +1119,8 @@
     /* Add main product + linked add-on variants in ONE /cart/add.js request.
        If anything fails, restore the cart to its state before the request. */
     function addWithLinkedAddons(main, addons) {
+      var unavailable = (addons || []).find(function (a) { return a.unavailable; });
+      if (unavailable) return Promise.resolve({ ok: false, message: addonErrorMessage((unavailable.label ? unavailable.label + ' ' : '') + '(Sold out)') });
       var cart = window.MaddOptionsCart;
       if (!cart) return Promise.resolve({ ok: false, message: addonErrorMessage('options did not finish loading') });
       var payload = cart.buildCartPayload(main, addons);

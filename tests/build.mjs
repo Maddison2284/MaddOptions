@@ -9,6 +9,8 @@ await build({
     "tests/app-proxy-scope.test.mjs",
     "tests/dev-mode.test.mjs",
     "tests/storefront-block.test.mjs",
+    "tests/app-proxy-fallback.test.mjs",
+    "tests/sold-out.test.mjs",
   ],
   bundle: true,
   platform: "node",
