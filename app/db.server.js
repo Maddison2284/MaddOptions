@@ -117,7 +117,8 @@ function createScopedClient(base) {
     if (!compound || !isPlainObject(where)) return where;
     if (Object.prototype.hasOwnProperty.call(where, compound.field) && !(compound.name in where)) {
       const { [compound.field]: value, ...rest } = where;
-      return { ...rest, [compound.name]: { shop, [compound.field]: value } };
+      const targetShop = model === "AppSetting" ? settingShopForKey(value, shop) : shop;
+      return { ...rest, [compound.name]: { shop: targetShop, [compound.field]: value } };
     }
     return where;
   }

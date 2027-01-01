@@ -18,6 +18,7 @@ import prisma from "../db.server";
 import { authenticate } from "../shopify.server";
 import { BILLING_PLANS, EARLY_BIRD_LIMIT, TRIAL_DAYS } from "../shopify.server";
 import { isDevMode } from "../auth.server";
+import { getBillingIsTest, getBillingReturnUrl } from "../billing.server.js";
 import { setCurrentShop } from "../shop-context.server.js";
 
 const ALL_PLANS = [
@@ -81,9 +82,10 @@ export async function loader({ request }) {
     return { currentPlan: parseJson(planSetting?.valueJson, { plan: "free" }).plan || "free", currentCycle: parseJson(cycleSetting?.valueJson, { cycle: "monthly" }).cycle || "monthly", devMode: true, activeSubscription: null, earlyBirdCount, earlyBirdAvailable, earlyBirdLimit: EARLY_BIRD_LIMIT, trialDays: TRIAL_DAYS };
   }
 
-  const { billing, session } = await authenticate.admin(request);
+  const { admin, billing, session } = await authenticate.admin(request);
   const shop = session.shop;
-  const { appSubscriptions } = await billing.check({ plans: ALL_PLANS, isTest: process.env.NODE_ENV !== "production" });
+  const isTest = await getBillingIsTest(admin);
+  const { appSubscriptions } = await billing.check({ plans: ALL_PLANS, isTest });
   const currentPlan = detectActivePlan(appSubscriptions);
   await syncPlanToDb(shop, currentPlan);
   const cycleSetting = await prisma.appSetting.findUnique({ where: { key: "pricing.cycle" } });
@@ -115,10 +117,12 @@ export async function action({ request }) {
     return { ok: false };
   }
 
-  const { billing, session } = await authenticate.admin(request);
+  const { admin, billing, session } = await authenticate.admin(request);
   const shop = session.shop;
 
   if (intent === "subscribe") {
+    const isTest = await getBillingIsTest(admin);
+    const returnUrl = getBillingReturnUrl(shop);
     const cycle = String(formData.get("cycle") || "monthly");
     const tier = String(formData.get("tier") || "pro");
     const earlyBird = formData.get("earlyBird") === "true";
@@ -133,14 +137,15 @@ export async function action({ request }) {
     } else {
       planName = cycle === "annually" ? BILLING_PLANS.PRO_ANNUAL : BILLING_PLANS.PRO_MONTHLY;
     }
-    await billing.request({ plan: planName, isTest: process.env.NODE_ENV !== "production", returnUrl: `${process.env.SHOPIFY_APP_URL}/app/pricing` });
+    await billing.request({ plan: planName, isTest, trialDays: TRIAL_DAYS, returnUrl });
     return { ok: true };
   }
 
   if (intent === "cancel") {
-    const { appSubscriptions } = await billing.check({ plans: ALL_PLANS, isTest: process.env.NODE_ENV !== "production" });
+    const isTest = await getBillingIsTest(admin);
+    const { appSubscriptions } = await billing.check({ plans: ALL_PLANS, isTest });
     if (appSubscriptions?.length > 0) {
-      await billing.cancel({ subscriptionId: appSubscriptions[0].id, isTest: process.env.NODE_ENV !== "production", prorate: true });
+      await billing.cancel({ subscriptionId: appSubscriptions[0].id, isTest, prorate: true });
     }
     await syncPlanToDb(shop, "free");
     return { ok: true };
