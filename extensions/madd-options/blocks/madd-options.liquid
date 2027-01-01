@@ -105,15 +105,22 @@
   /* Color swatches */
   .mo-swatches { display: flex; flex-wrap: wrap; gap: 10px; }
   .mo-swatch-item { cursor: pointer; text-align: center; }
-  .mo-color-swatch {
+  .maddoptions-root .mo-color-swatch {
+    display: inline-block !important; vertical-align: top;
     width: 34px; height: 34px; border-radius: var(--mo-swatch-radius, 50%);
-    border: 2px solid transparent; box-sizing: border-box;
-    transition: border-color 0.15s, transform 0.1s; outline: 2px solid transparent;
-    outline-offset: 2px;
+    border: 1px solid rgba(17, 24, 39, 0.25); box-sizing: border-box;
+    transition: border-color 0.15s, box-shadow 0.15s, transform 0.1s;
+    box-shadow: 0 0 0 2px #fff, 0 0 0 2px transparent;
   }
-  .mo-color-swatch.selected {
-    outline-color: var(--mo-accent, #008060);
+  .maddoptions-root .mo-swatch-item:hover .mo-color-swatch { transform: scale(1.06); }
+  .maddoptions-root .mo-color-swatch.selected,
+  .maddoptions-root .mo-swatch-item.selected .mo-color-swatch {
+    border-color: #111827;
+    box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--mo-accent, #008060);
   }
+  .mo-swatch-item.selected .mo-swatch-label { color: #111827; font-weight: 700; }
+  .mo-swatch-item:focus-visible { outline: 2px solid var(--mo-accent, #008060); outline-offset: 3px; border-radius: 4px; }
+  .mo-swatch-item[aria-checked="true"] .mo-swatch-label::after { content: ' \2713'; }
   .mo-swatch-label { font-size: 11px; color: #6b7280; margin-top: 4px; }
 
   /* Image swatches */
@@ -123,7 +130,12 @@
     display: flex; align-items: center; justify-content: center;
     overflow: hidden; transition: border-color 0.15s; font-weight: 700; color: #374151;
   }
-  .mo-img-swatch.selected { border-color: var(--mo-accent, #008060); }
+  .maddoptions-root .mo-img-swatch { display: flex !important; box-sizing: border-box; }
+  .mo-img-swatch.selected,
+  .mo-swatch-item.selected .mo-img-swatch {
+    border-color: var(--mo-accent, #008060);
+    box-shadow: 0 0 0 2px var(--mo-accent, #008060);
+  }
 
   /* Inline buttons / Bundle */
   .mo-btn-group { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -245,6 +257,9 @@
   var rawProxyPath     = (rootEl.dataset.proxyPath || '/apps/maddoptions').trim();
   var proxyPath        = (rawProxyPath ? (rawProxyPath.charAt(0) === '/' ? rawProxyPath : '/' + rawProxyPath) : '/apps/maddoptions').replace(/\/+$/, '');
   var uploadConfig     = null; /* set after fetch, used by wireUp */
+  /* 'loading' until the option set request settles; adds to cart are held until then. */
+  var moLoadState      = 'loading';
+  var moSubmitHandler  = null;
 
   var params = new URLSearchParams({ source: source });
   if (productId)       params.set('product_id', productId);
@@ -310,6 +325,23 @@
   }
   function soldOutClass(c) { return choiceUnavailable(c) ? ' mo-sold-out' : ''; }
   function soldOutSuffix(c) { return choiceUnavailable(c) ? ' (Sold out)' : ''; }
+  function safeColor(v) {
+    var s = String(v || '').trim();
+    if (/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s)) return s;
+    if (/^(rgb|hsl)a?\([0-9.,%\s\/]+\)$/i.test(s)) return s;
+    if (/^[a-z]{3,20}$/i.test(s)) return s;
+    return '#cccccc';
+  }
+  function swatchA11yAttrs(c) {
+    return ' role="radio" aria-checked="false"' + (choiceUnavailable(c) ? '' : ' tabindex="0"');
+  }
+  /* Accepted upload extensions configured in the builder (config.allowedFileTypes). */
+  function fieldAcceptList(field) {
+    var cfg = (field && field.config) || {};
+    var raw = String(cfg.allowedFileTypes || cfg.accept || cfg.acceptedFileTypes || '').trim();
+    if (!raw || raw === '*') return '';
+    return raw.split(/[\s,]+/).filter(function (x) { return x && x !== '*' && x.slice(-2) !== '/*'; }).join(',');
+  }
 
   /* Fallback when the app proxy could not look up variant prices (linkedVariant.resolved === false):
      read the real price from the storefront's /variants/{id}.js endpoint. */
@@ -522,7 +554,7 @@
       var opts = '<option value="">— Choose —</option>';
       (field.choices || []).forEach(function (c) {
         var priceStr = choicePrice(c) ? ' ' + fmtPrice(choicePrice(c)) : '';
-        opts += '<option value="' + esc(c.value || c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + soldOutAttrs(c) + (choiceUnavailable(c) ? ' class="mo-sold-out"' : '') + '>' + esc(c.label) + priceStr + soldOutSuffix(c) + '</option>';
+        opts += '<option value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + soldOutAttrs(c) + (choiceUnavailable(c) ? ' class="mo-sold-out"' : '') + '>' + esc(c.label) + priceStr + soldOutSuffix(c) + '</option>';
       });
       inner = '<select id="' + id + '" class="mo-select" style="border-radius:var(--mo-radius,8px)" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '"' + (req ? ' required' : '') + '>' + opts + '</select>';
     }
@@ -568,13 +600,13 @@
     else if (type === 'color' || type === 'color_swatch') {
       var swatches = (field.choices || []).map(function (c) {
         var priceStr = choicePrice(c) ? '<div class="mo-swatch-label">' + fmtPrice(choicePrice(c)) + '</div>' : '';
-        return '<div class="mo-swatch-item' + soldOutClass(c) + '" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + swatchSoldOutAttrs(c) + ' title="' + esc(c.label) + soldOutSuffix(c) + '">'
-          + '<div class="mo-color-swatch" style="background:' + esc(c.colorHex || '#cccccc') + '"></div>'
+        return '<div class="mo-swatch-item' + soldOutClass(c) + '" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + swatchSoldOutAttrs(c) + swatchA11yAttrs(c) + ' title="' + esc(c.label) + soldOutSuffix(c) + '">'
+          + '<span class="mo-color-swatch" style="background-color:' + safeColor(c.colorHex || c.value) + '" aria-hidden="true"></span>'
           + '<div class="mo-swatch-label">' + esc(c.label) + soldOutSuffix(c) + '</div>'
           + priceStr
           + '</div>';
       }).join('');
-      inner = '<div class="mo-swatches">' + swatches + '</div>';
+      inner = '<div class="mo-swatches" role="radiogroup" aria-label="' + esc(label) + '">' + swatches + '</div>';
     }
     /* image swatch */
     else if (type === 'image' || type === 'image_swatch') {
@@ -583,25 +615,25 @@
           ? '<img src="' + esc(c.imageUrl) + '" alt="' + esc(c.label) + '" style="width:100%;height:100%;object-fit:cover">'
           : '<span style="font-size:11px;color:#9ca3af;">' + esc(c.label.slice(0,2).toUpperCase()) + '</span>';
         var priceStr = choicePrice(c) ? '<div class="mo-swatch-label">' + fmtPrice(choicePrice(c)) + '</div>' : '';
-        return '<div class="mo-swatch-item' + soldOutClass(c) + '" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + swatchSoldOutAttrs(c) + ' title="' + esc(c.label) + soldOutSuffix(c) + '">'
+        return '<div class="mo-swatch-item' + soldOutClass(c) + '" data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '" data-value="' + esc(c.value || c.label) + '" data-choice-label="' + esc(c.label) + '" data-price="' + choicePrice(c) + '"' + choiceLinkAttrs(c) + swatchSoldOutAttrs(c) + swatchA11yAttrs(c) + ' title="' + esc(c.label) + soldOutSuffix(c) + '">'
           + '<div class="mo-img-swatch">' + imgContent + '</div>'
           + '<div class="mo-swatch-label">' + esc(c.label) + soldOutSuffix(c) + '</div>'
           + priceStr
           + '</div>';
       }).join('');
-      inner = '<div class="mo-swatches">' + imgs + '</div>';
+      inner = '<div class="mo-swatches" role="radiogroup" aria-label="' + esc(label) + '">' + imgs + '</div>';
     }
     /* file upload */
     else if (type === 'file_upload' || type === 'file') {
       var cfg2   = field.config || {};
-      var accept = cfg2.accept || '*';
+      var accept = fieldAcceptList(field);
       var multi  = field.allowMultiple ? ' multiple' : '';
       var finId  = uid();
       inner = '<div class="mo-file-zone">'
-        + '<input type="file" id="' + finId + '" accept="' + esc(accept) + '"' + multi + ' data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '"' + (req ? ' required' : '') + '>'
+        + '<input type="file" id="' + finId + '"' + (accept ? ' accept="' + esc(accept) + '"' : '') + ' data-mo-accept="' + esc(accept) + '"' + multi + ' data-mo-field="' + esc(field.id) + '" data-mo-label="' + esc(label) + '"' + (req ? ' required aria-required="true"' : '') + '>'
         + '<label class="mo-file-btn" for="' + finId + '">Choose file' + (field.allowMultiple ? 's' : '') + '</label>'
         + '<div class="mo-file-name" id="fn-' + finId + '">No file chosen</div>'
-        + '<div class="mo-file-hint">Accepted: ' + esc(accept) + '</div>'
+        + '<div class="mo-file-hint">Accepted: ' + esc(accept ? accept.split(',').join(', ') : 'any file type') + '</div>'
         + '</div>';
     }
     /* quantity stepper */
@@ -817,6 +849,10 @@
       if (tag === 'input' && (el.type === 'radio' || el.type === 'checkbox')) return;
       if (inHidden(el)) return;
       var val = (el.value || '').trim();
+      if (tag === 'select' && val) {
+        var chosen = el.options[el.selectedIndex];
+        if (chosen && chosen.dataset.choiceLabel) val = chosen.dataset.choiceLabel;
+      }
       if (val) props[lbl] = val;
     });
     /* radio */
@@ -870,59 +906,135 @@
   }
 
   /* ── validate required fields ─────────────────────────────── */
+  function fieldIsRequired(wrap) {
+    return !!wrap.querySelector('.mo-label span.mo-required');
+  }
+
+  function showFieldError(errEl, msg) {
+    errEl.textContent = msg || 'This field is required.';
+    errEl.classList.add('visible');
+  }
+
+  function fileExtensionOf(name) {
+    var m = String(name || '').toLowerCase().match(/(\.[a-z0-9]+)\s*$/);
+    return m ? m[1] : '';
+  }
+
+  function fileTypeAllowed(input, file) {
+    var accept = String(input.dataset.moAccept || '').trim();
+    if (!accept) return true;
+    var ext = fileExtensionOf(file && file.name);
+    return accept.toLowerCase().split(/[\s,]+/).some(function (a) {
+      if (!a) return false;
+      if (a.charAt(0) !== '.' && a.indexOf('/') !== -1) {
+        var mime = String((file && file.type) || '').toLowerCase();
+        if (a.slice(-2) === '/*') return mime.indexOf(a.slice(0, -1)) === 0;
+        return mime === a;
+      }
+      return (a.charAt(0) === '.' ? a : '.' + a) === ext;
+    });
+  }
+
   function validate() {
     var valid = true;
+    var firstInvalid = null;
     rootEl.querySelectorAll('.mo-field-error').forEach(function (el) {
       el.classList.remove('visible');
     });
+    rootEl.querySelectorAll('[aria-invalid="true"]').forEach(function (el) {
+      el.removeAttribute('aria-invalid');
+    });
+
+    function fail(wrap, errEl, msg) {
+      showFieldError(errEl, msg);
+      wrap.querySelectorAll('[data-mo-field]').forEach(function (el) { el.setAttribute('aria-invalid', 'true'); });
+      if (!firstInvalid) firstInvalid = wrap;
+      valid = false;
+    }
 
     rootEl.querySelectorAll('[data-field-wrap]').forEach(function (wrap) {
       if (wrap.classList.contains('mo-cond-hidden')) return;
       var fid = wrap.dataset.fieldWrap;
       var errEl = wrap.querySelector('[data-field-error="' + fid + '"]');
       if (!errEl) return;
+      var required = fieldIsRequired(wrap);
 
-      /* required text/textarea/select/number/date */
-      var textInput = wrap.querySelector('input[required], textarea[required], select[required]');
-      if (textInput && !textInput.value.trim()) {
-        errEl.classList.add('visible'); valid = false; return;
+      /* file upload */
+      var fileInput = wrap.querySelector('input[type="file"][data-mo-field]');
+      if (fileInput) {
+        var uploaded = wrap.querySelector('input[type="hidden"][data-upload-url]');
+        var hasUpload = !!(uploaded && String(uploaded.value || '').trim());
+        var chosen = !!(fileInput.files && fileInput.files.length);
+        var state = fileInput.dataset.moUploadState || '';
+        if (state === 'uploading') {
+          fail(wrap, errEl, 'Please wait for the file to finish uploading.');
+        } else if (state === 'error' && (chosen || required)) {
+          fail(wrap, errEl, fileInput.dataset.moUploadError || 'The file could not be uploaded. Please choose it again.');
+        } else if (required && !hasUpload && !(chosen && !uploadConfig)) {
+          fail(wrap, errEl, 'Please upload a file.');
+        } else if (chosen && uploadConfig && !hasUpload) {
+          fail(wrap, errEl, 'The file could not be uploaded. Please choose it again.');
+        }
+        return;
       }
-      /* required radio */
-      var radioGroup = wrap.querySelectorAll('input[type="radio"][required]');
-      if (radioGroup.length && !wrap.querySelector('input[type="radio"]:checked')) {
-        errEl.classList.add('visible'); valid = false; return;
-      }
-      /* checkbox min */
+
+      /* checkbox groups */
       var cbWrap = wrap.querySelector('.mo-choices[data-min]');
       if (cbWrap) {
         var min = Number(cbWrap.dataset.min || 0);
         var max = Number(cbWrap.dataset.max || 0);
         var checked = cbWrap.querySelectorAll('input[type="checkbox"]:checked').length;
+        if (required && checked < Math.max(min, 1)) {
+          fail(wrap, errEl, min > 1 ? 'Please choose at least ' + min + '.' : 'Please choose at least one option.');
+          return;
+        }
         if (min && checked < min) {
-          errEl.textContent = 'Please choose at least ' + min + '.';
-          errEl.classList.add('visible'); valid = false; return;
+          fail(wrap, errEl, 'Please choose at least ' + min + '.');
+          return;
         }
         if (max && checked > max) {
-          errEl.textContent = 'Please choose at most ' + max + '.';
-          errEl.classList.add('visible'); valid = false; return;
+          fail(wrap, errEl, 'Please choose at most ' + max + '.');
         }
+        return;
       }
-      /* swatch required */
+
+      /* radio */
+      var radioGroup = wrap.querySelectorAll('input[type="radio"][data-mo-field]');
+      if (radioGroup.length) {
+        if ((required || wrap.querySelector('input[type="radio"][required]')) && !wrap.querySelector('input[type="radio"]:checked')) {
+          fail(wrap, errEl);
+        }
+        return;
+      }
+
+      /* color / image swatches */
       var swatchGroup = wrap.querySelectorAll('.mo-swatch-item');
-      if (swatchGroup.length && wrap.querySelector('.mo-label span.mo-required')) {
-        if (!wrap.querySelector('.mo-swatch-item.selected')) {
-          errEl.classList.add('visible'); valid = false;
-        }
+      if (swatchGroup.length) {
+        if (required && !wrap.querySelector('.mo-swatch-item.selected')) fail(wrap, errEl, 'Please choose an option.');
+        return;
       }
-      /* btn group required */
+
+      /* inline buttons */
       var btnGroup = wrap.querySelector('.mo-btn-group');
-      if (btnGroup && wrap.querySelector('.mo-label span.mo-required')) {
-        if (!btnGroup.querySelector('.mo-btn-choice.selected')) {
-          errEl.classList.add('visible'); valid = false;
-        }
+      if (btnGroup) {
+        if (required && !btnGroup.querySelector('.mo-btn-choice.selected')) fail(wrap, errEl, 'Please choose an option.');
+        return;
+      }
+
+      /* text / textarea / number / date / dropdown */
+      var textInput = wrap.querySelector('input[data-mo-field], textarea[data-mo-field], select[data-mo-field]');
+      if (!textInput || textInput.closest('.mo-toggle-wrap') || textInput.closest('.mo-qty')) return;
+      var value = String(textInput.value || '').trim();
+      if ((required || textInput.hasAttribute('required')) && !value) {
+        fail(wrap, errEl, textInput.tagName.toLowerCase() === 'select' ? 'Please choose an option.' : 'This field is required.');
+        return;
+      }
+      if (value && textInput.type === 'number' && textInput.validity && textInput.validity.badInput) {
+        fail(wrap, errEl, 'Please enter a number.');
       }
     });
 
+    validate.firstInvalid = firstInvalid;
     return valid;
   }
 
@@ -954,6 +1066,12 @@
     /* color / image swatches — single select */
     rootEl.querySelectorAll('.mo-swatches').forEach(function (group) {
       group.querySelectorAll('.mo-swatch-item').forEach(function (item) {
+        item.addEventListener('keydown', function (e) {
+          if (e.key === ' ' || e.key === 'Enter' || e.key === 'Spacebar') {
+            e.preventDefault();
+            item.click();
+          }
+        });
         item.addEventListener('click', function () {
           if (item.hasAttribute('data-mo-sold-out')) return;
           var isColor = item.querySelector('.mo-color-swatch');
@@ -961,11 +1079,13 @@
           group.querySelectorAll('.mo-swatch-item').forEach(function (s) {
             s.querySelector(selector) && s.querySelector(selector).classList.remove('selected');
             s.classList.remove('selected');
+            s.setAttribute('aria-checked', 'false');
             s.removeAttribute('data-selected-price');
           });
           var inner = item.querySelector(selector);
           if (inner) inner.classList.add('selected');
           item.classList.add('selected');
+          item.setAttribute('aria-checked', 'true');
           item.dataset.selectedPrice = item.dataset.price || 0;
           buildPriceSummary();
         });
@@ -1035,33 +1155,58 @@
     /* file upload — AJAX to app proxy upload endpoint */
     rootEl.querySelectorAll('input[type="file"]').forEach(function (input) {
       var nameEl = document.getElementById('fn-' + input.id);
+      function clearStoredUpload() {
+        var existing = input.parentNode.querySelector('input[data-upload-url]');
+        if (existing) existing.remove();
+      }
+      function uploadFailed(msg) {
+        clearStoredUpload();
+        input.dataset.moUploadState = 'error';
+        input.dataset.moUploadError = msg;
+        if (nameEl) nameEl.textContent = msg;
+      }
       input.addEventListener('change', function () {
+        clearStoredUpload();
+        input.dataset.moUploadState = '';
+        input.dataset.moUploadError = '';
         if (!input.files || !input.files.length) {
           if (nameEl) nameEl.textContent = 'No file chosen';
           return;
         }
-        var names = Array.from(input.files).map(function (f) { return f.name; }).join(', ');
-        if (nameEl) nameEl.textContent = names;
+        var file = input.files[0];
+        if (!fileTypeAllowed(input, file)) {
+          var accepted = String(input.dataset.moAccept || '').split(',').join(', ');
+          uploadFailed('File type not allowed. Accepted: ' + accepted);
+          input.value = '';
+          return;
+        }
 
         /* Skip upload if no upload config (e.g. dev mode) */
-        if (!uploadConfig) return;
+        if (!uploadConfig) {
+          if (nameEl) nameEl.textContent = file.name;
+          return;
+        }
 
-        var file = input.files[0];
         if (nameEl) nameEl.textContent = 'Uploading ' + file.name + '…';
+        input.dataset.moUploadState = 'uploading';
+        var seq = String((Number(input.dataset.moUploadSeq || 0) + 1));
+        input.dataset.moUploadSeq = seq;
 
         var fd = new FormData();
         fd.append('file', file);
         fd.append('shop', uploadConfig.shop);
         fd.append('token', uploadConfig.token);
+        fd.append('field_id', input.dataset.moField || '');
 
         fetch(uploadConfig.endpoint, { method: 'POST', body: fd })
-          .then(function (r) { return r.json(); })
+          .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }); })
           .then(function (res) {
-            if (res.ok && res.url) {
+            if (input.dataset.moUploadSeq !== seq) return; /* a newer file was chosen */
+            if (res.ok && res.url && !/staged-uploads|\/tmp\//i.test(res.url)) {
+              input.dataset.moUploadState = 'done';
               if (nameEl) nameEl.textContent = file.name + ' ✓';
               /* Store URL as hidden input so it goes into cart properties */
-              var existing = input.parentNode.querySelector('input[data-upload-url]');
-              if (existing) existing.remove();
+              clearStoredUpload();
               var hidden = document.createElement('input');
               hidden.type = 'hidden';
               hidden.setAttribute('data-upload-url', '1');
@@ -1069,19 +1214,22 @@
               hidden.setAttribute('data-mo-label', input.dataset.moLabel);
               hidden.value = res.url;
               input.parentNode.appendChild(hidden);
+            } else if (res.ok && res.url) {
+              uploadFailed('Upload failed: the file did not finish processing. Please try again.');
             } else {
-              if (nameEl) nameEl.textContent = 'Upload failed: ' + (res.error || 'unknown error');
+              uploadFailed('Upload failed: ' + (res.error || 'unknown error'));
             }
           })
           .catch(function (err) {
-            if (nameEl) nameEl.textContent = 'Upload error — please try again';
+            if (input.dataset.moUploadSeq !== seq) return;
+            uploadFailed('Upload error — please try again');
             console.error('MaddOptions upload error', err);
           });
       });
     });
 
-    /* hook into the product form */
-    var productForm = document.querySelector('form[action*="/cart/add"]');
+    /* hook into the product form (never the installment form, which Dawn renders first) */
+    var productForm = moFindProductForm();
     var moAddInFlight = false;
 
     function cartRoot() {
@@ -1103,8 +1251,7 @@
       if (el) el.remove();
     }
     function showValidationError() {
-      rootEl.querySelector('.mo-field-error.visible') &&
-        rootEl.querySelector('.mo-field-error.visible').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      moShowValidationError();
     }
     function addonErrorMessage(detail) {
       return 'We couldn\u2019t add your selected add-on' + (detail ? ' (' + detail + ')' : '') +
@@ -1193,8 +1340,10 @@
       });
     }
 
-    if (productForm) {
-      productForm.addEventListener('submit', function (e) {
+    /* Submit handler for the product form. Called from the document capture listener
+       so it also covers forms rendered or replaced after this block loaded. */
+    moSubmitHandler = function (e, form) {
+        productForm = form || moFindProductForm();
         if (!validate()) {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -1203,7 +1352,7 @@
         }
         var addons = collectLinkedAddons();
         if (!addons.length) {
-          injectProperties(productForm);
+          injectProperties(form);
           return;
         }
         /* Linked add-ons selected: take over the submit so the main product and
@@ -1213,8 +1362,8 @@
         if (moAddInFlight) return;
         moAddInFlight = true;
         clearCartError();
-        injectProperties(productForm);
-        var main = window.MaddOptionsCart ? window.MaddOptionsCart.readForm(productForm) : null;
+        injectProperties(form);
+        var main = window.MaddOptionsCart ? window.MaddOptionsCart.readForm(form) : null;
         if (!main || !main.id) {
           moAddInFlight = false;
           showCartError(addonErrorMessage('product variant not found'));
@@ -1230,8 +1379,7 @@
           var wantsCheckout = submitter && (submitter.name === 'checkout' || submitter.getAttribute('name') === 'checkout');
           window.location.href = cartRoot() + (wantsCheckout ? 'checkout' : 'cart');
         });
-      }, true);
-    }
+          };
 
     /* AJAX add-to-cart (fetch): merge properties, and add linked variants in the same request. */
     var origFetch = window.fetch;
@@ -1240,7 +1388,9 @@
     }
     window.fetch = function (url, opts) {
       var reqUrl = typeof url === 'string' ? url : (url && url.url) || '';
-      if (!isCartAddUrl(reqUrl) || !productForm) return origFetch.apply(window, arguments);
+      if (!isCartAddUrl(reqUrl)) return origFetch.apply(window, arguments);
+      productForm = moFindProductForm() || productForm;
+      if (!productForm) return origFetch.apply(window, arguments);
       var self = this;
       var args = arguments;
       var bodyPromise;
@@ -1252,10 +1402,16 @@
         bodyPromise = Promise.resolve(null);
       }
       return bodyPromise.then(function (body) {
+        productForm = moFindProductForm() || productForm;
         var cart = window.MaddOptionsCart;
         var parsed = cart ? cart.parseAddBody(body) : null;
         var props = collectProperties();
         var addons = collectLinkedAddons();
+
+        if (!validate()) {
+          showValidationError();
+          return jsonErrorResponse('Please complete the required options.');
+        }
 
         if (!addons.length) {
           /* Nothing linked: keep the theme's own request, only adding the option properties. */
@@ -1271,10 +1427,6 @@
           return origFetch.call(self, reqUrl, Object.assign({}, opts || {}, { method: 'POST', body: JSON.stringify(single), headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' } }));
         }
 
-        if (!validate()) {
-          showValidationError();
-          return jsonErrorResponse('Please complete the required options.');
-        }
         clearCartError();
         var main;
         if (parsed && parsed.items && parsed.items.length) {
@@ -1319,14 +1471,18 @@
       };
       XHR.prototype.send = function (body) {
         var xhr = this;
+        productForm = moFindProductForm() || productForm;
         if (!productForm || !isCartAddUrl(xhr.__moUrl || '')) return origSend.apply(xhr, arguments);
+        if (!validate()) {
+          showValidationError();
+          var invalidEarly = JSON.stringify({ status: 422, message: 'Cart Error', description: 'Please complete the required options.' });
+          setTimeout(function () { finishXhr(xhr, 422, invalidEarly); }, 0);
+          return;
+        }
         var addons = collectLinkedAddons();
         var cart = window.MaddOptionsCart;
         if (!addons.length || !cart) {
-          if (!addons.length) {
-            /* keep existing behaviour for XHR themes: properties are injected on submit */
-            return origSend.apply(xhr, arguments);
-          }
+          /* keep existing behaviour for XHR themes: properties are injected on submit */
           return origSend.apply(xhr, arguments);
         }
         if (!validate()) {
@@ -1353,6 +1509,118 @@
     }
   }
 
+  /* ── product form detection ─────────────────────────────────
+     Dawn renders the installment form (action /cart/add) before the real
+     product form, so never just take the first form[action*="/cart/add"]. */
+  function moIsInstallmentForm(form) {
+    var id = String(form.id || '');
+    var cls = String(form.className || '');
+    return /installment/i.test(id) || /installment/i.test(cls);
+  }
+  function moIsCartAddForm(form) {
+    if (!form || String(form.tagName).toLowerCase() !== 'form') return false;
+    var action = form.getAttribute('action') || '';
+    if (!/\/cart\/add/.test(action)) return false;
+    return !moIsInstallmentForm(form);
+  }
+  function moFindProductForm() {
+    var forms = Array.prototype.filter.call(document.querySelectorAll('form'), moIsCartAddForm);
+    if (!forms.length) return null;
+    function pick(list) {
+      var typed = list.filter(function (f) { return f.getAttribute('data-type') === 'add-to-cart-form'; });
+      if (typed.length) return typed[0];
+      var withAdd = list.filter(function (f) { return f.querySelector('[name="add"]'); });
+      if (withAdd.length) return withAdd[0];
+      return list[0] || null;
+    }
+    var section = rootEl.closest('.shopify-section, [id^="shopify-section"]');
+    if (section) {
+      var inSection = forms.filter(function (f) { return section.contains(f); });
+      if (inSection.length) return pick(inSection);
+    }
+    return pick(forms);
+  }
+
+  function moShowBlockMessage(msg) {
+    var el = rootEl.querySelector('.mo-cart-error');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'mo-cart-error';
+      el.setAttribute('role', 'alert');
+      rootEl.appendChild(el);
+    }
+    el.textContent = msg;
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { /* ignore */ }
+  }
+
+  function moShowValidationError() {
+    var first = validate.firstInvalid;
+    var target = (first && first.querySelector('.mo-field-error.visible')) || rootEl.querySelector('.mo-field-error.visible');
+    if (target) {
+      try { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { /* ignore */ }
+    }
+    var focusEl = first && first.querySelector('input:not([type="hidden"]), textarea, select, .mo-swatch-item[tabindex="0"], .mo-btn-choice');
+    if (focusEl && focusEl.focus) {
+      try { focusEl.focus({ preventScroll: true }); } catch (e2) { focusEl.focus(); }
+    }
+  }
+
+  /* Returns true when the add must be stopped because options are not ready. */
+  function moHoldForLoad(e) {
+    if (moLoadState === 'ready' || moLoadState === 'none') return false;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    moShowBlockMessage(moLoadState === 'error'
+      ? 'Could not load product options. Please refresh the page.'
+      : 'Product options are still loading. Please wait a moment and try again.');
+    return true;
+  }
+
+  function moStopEvent(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  }
+
+  function moOnDocumentSubmit(e) {
+    var form = e.target;
+    if (!moIsCartAddForm(form)) return;
+    var productForm = moFindProductForm();
+    if (productForm && form !== productForm && !form.querySelector('[name="add"]')) return;
+    if (moHoldForLoad(e)) return;
+    if (moLoadState !== 'ready' || !moSubmitHandler) return;
+    moSubmitHandler(e, form);
+  }
+
+  function moOnDocumentClick(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var btn = t.closest('button, input[type="submit"], input[type="image"], [role="button"]');
+    if (!btn) return;
+    var payment = btn.closest('.shopify-payment-button, [data-shopify="payment-button"], shopify-accelerated-checkout, .shopify-payment-button__button');
+    var form = null;
+    if (payment) {
+      form = moFindProductForm();
+    } else {
+      form = btn.form || btn.closest('form');
+      if (!moIsCartAddForm(form)) return;
+      var type = String(btn.getAttribute('type') || (btn.tagName === 'BUTTON' ? 'submit' : '')).toLowerCase();
+      if (type !== 'submit' && btn.name !== 'add') return;
+    }
+    if (!form) return;
+    if (moHoldForLoad(e)) return;
+    if (moLoadState !== 'ready') return;
+    injectProperties(form);
+    if (!validate()) {
+      moStopEvent(e);
+      moShowValidationError();
+    }
+  }
+
+  document.addEventListener('submit', moOnDocumentSubmit, true);
+  document.addEventListener('click', moOnDocumentClick, true);
+
   /* ── main fetch ───────────────────────────────────────────── */
   fetch(proxyPath + '?' + params.toString(), {
     method: 'GET',
@@ -1368,6 +1636,7 @@
     moConditionalEnabled = !(data.settings && data.settings.conditionalLogic === false);
 
     if (!data.ok || !data.optionSet) {
+      moLoadState = 'none';
       rootEl.innerHTML = '<div class="mo-loading">No options configured for this product.</div>';
       return;
     }
@@ -1379,6 +1648,7 @@
     if (!data || !data.ok || !data.optionSet) return;
     var fields = Array.isArray(data.optionSet.fields) ? data.optionSet.fields : [];
     if (!fields.length) {
+      moLoadState = 'none';
       rootEl.innerHTML = '<div class="mo-loading">No option fields found.</div>';
       return;
     }
@@ -1397,6 +1667,7 @@
     moFields = fields;
     wireUp();
     applyConditionalLogic();
+    moLoadState = 'ready';
 
     /* pre-fill if editing from cart */
     if (moEditData) {
@@ -1404,6 +1675,7 @@
     }
   })
   .catch(function (err) {
+    moLoadState = 'error';
     console.error('MaddOptions load error', err);
     rootEl.innerHTML = '<div class="mo-error">Could not load product options. Please refresh the page.</div>';
   });
